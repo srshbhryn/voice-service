@@ -195,10 +195,11 @@ def dictionary_phones(keys: list[str], voice: str) -> dict[str, tuple[str, list[
 
     backend = espeak(voice)
     shown = backend.phonemize(keys, strip=True)
-    spaced = backend.phonemize(keys, separator=Separator(phone=" ", word=" ", syllable=""), strip=True)
+    # phonemizer requires distinct separators; "|" only matters for keys espeak splits ("e-mail").
+    spaced = backend.phonemize(keys, separator=Separator(phone=" ", word=" | ", syllable=""), strip=True)
     result = {}
     for key, ipa, phones in zip(keys, shown, spaced):
-        bare = [p.replace("ˈ", "").replace("ˌ", "") for p in phones.split()]
+        bare = [p.replace("ˈ", "").replace("ˌ", "") for p in phones.split() if p != "|"]
         result[key] = (ipa, split_phones([p for p in bare if p]))
     return result
 
