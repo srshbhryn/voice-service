@@ -1,0 +1,128 @@
+# voice-service
+
+A standalone gRPC service for speech: text-to-speech, and analysis of
+recorded speech (verbatim transcript, word timings, fluency, pronunciation
+hints). It runs on CPU and is meant to sit behind any client: a CLI, an
+agent, a web backend.
+
+**The service never records or plays audio.** Clients capture and play sound
+themselves and exchange encoded audio files (WAV, FLAC, OGG, MP3) with the
+service. Keep it that way: no microphone, speaker, or UI code in this repo.
+
+## API
+
+The contract is [proto/voice/v1/voice.proto](proto/voice/v1/voice.proto)
+(package `voice.v1`, service `VoiceService`):
+
+- `Synthesize(text, voice, speed)` → WAV bytes, sample rate, duration, and the
+  IPA the text was pronounced with.
+- `Analyze(audio, language, skip_pronunciation, pause_min_seconds)` →
+  verbatim and intended text, words with timings and flags, fluency stats,
+  and pronunciation issues plus the differences that recur across words.
+- `ListVoices()` → voices `Synthesize` accepts, and the default.
+
+The server also serves the standard `grpc.health.v1.Health` service
+(`SERVING` once it is ready) and server reflection, so `grpcurl` works
+without the `.proto` file.
+
+Bad input is `INVALID_ARGUMENT` with a readable message. Unset fields
+(empty string, 0) mean "use the default", as documented in the proto.
+
+### Evolving the API
+
+- Never renumber or reuse field numbers; add new fields with new numbers.
+  Mark removed fields `reserved`.
+- Breaking changes go in a new package (`voice.v2`), not into `v1`.
+- Keep the proto comments complete: for clients they are the documentation.
+
+## Models
+
+All local, CPU, loaded lazily on first use (or at startup with
+`--preload`), cached for the life of the process, and each engine is guarded
+by a lock, since the models aren't known to be thread-safe.
+
+- Text-to-speech: Kokoro-82M (English voices, US and UK).
+- Speech-to-text: CrisperWhisper 2.0 (verbatim + intended transcripts, word
+  timestamps). Size: `small`, `medium` (default), `turbo`, `large`.
+- Heard phones: wav2vec2 phoneme recognizer
+  (`facebook/wav2vec2-lv-60-espeak-cv-ft`).
+- Dictionary pronunciations: espeak-ng (system package) via `phonemizer`.
+
+Models download to `HF_HOME` (default `~/.cache/huggingface`; `/models` in
+Docker). Phoneme results are approximate: a single flagged word is a hint,
+recurring differences are the signal. Stress is not measured.
+
+## Layout
+
+```
+proto/voice/v1/voice.proto   # the API
+src/voice_service/
+  __main__.py   # `python -m voice_service`: flags / VOICE_* env vars
+  server.py     # gRPC servicer, proto conversion, server setup
+  tts.py        # Kokoro synthesis, voice list
+  analysis.py   # transcription, fluency, pronunciation; per-language settings
+  audio.py      # decode uploaded files, encode WAV
+  client.py     # reference CLI client (also the Docker healthcheck)
+src/voice/      # generated stubs (gitignored), from `make proto`
+tests/          # pytest; models are faked, nothing is downloaded
+```
+
+The engines (`tts.Synthesizer`, `analysis.Analyzer`) know nothing about
+gRPC: they take and return plain Python/numpy values and raise `ValueError`
+for bad input. `server.py` is the only module that touches protobuf.
+
+## Running
+
+Python 3.12 (Kokoro doesn't support 3.13 yet) and `espeak-ng` installed.
+
+```
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+make proto   # generate stubs into src/voice/ (again after any .proto change)
+make run     # serve on [::]:50051
+make test
+```
+
+Configuration (flag / env var / default): `--address` `VOICE_ADDRESS`
+`[::]:50051`; `--workers` `VOICE_WORKERS` 4; `--asr-model` `VOICE_ASR_MODEL`
+medium; `--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64; `--preload`
+`VOICE_PRELOAD=1`; `--log-level` `VOICE_LOG_LEVEL` INFO.
+
+Client, against a running server (`VOICE_SERVER`, default `localhost:50051`):
+
+```
+PYTHONPATH=src .venv/bin/python -m voice_service.client voices
+PYTHONPATH=src .venv/bin/python -m voice_service.client say "Hello there" -o hello.wav
+PYTHONPATH=src .venv/bin/python -m voice_service.client analyze speech.wav
+```
+
+### Docker
+
+```
+make docker          # image `voice-service` (runtime target)
+make docker-test     # build the test target and run pytest in it
+docker run --rm -p 50051:50051 -v voice-models:/models -e VOICE_PRELOAD=1 voice-service
+```
+
+The `voice-models` volume keeps downloaded models between runs; without it
+every new container downloads them again (a few GB). The image runs as a
+non-root user and has a healthcheck based on the gRPC health service.
+
+## Extending
+
+- **New analysis language**: add an entry to `analysis.LANGUAGES` (Whisper
+  code, espeak voice, fillers, function words). Check the phoneme diff on
+  real recordings; `LOOSE` and `SPLIT` were tuned for English.
+- **New TTS voice or language**: add it to `tts.VOICES`. Kokoro's non-English
+  pipelines need extra packages; add them to `requirements.txt`.
+- **New RPC**: proto first, then `make proto`, then the engine (plain
+  Python), then the servicer method and its proto conversion, then a test in
+  `tests/test_server.py` with a fake engine.
+
+## Conventions
+
+- Keep engines free of I/O and gRPC; keep the servicer thin.
+- Log with `logging`, never `print`, in server code.
+- Tests must not download models: fake engines by overriding `_generate` /
+  `_run`, as `tests/test_server.py` does.
+- Don't commit generated code (`src/voice/`) or model files.
+- Small, focused commits with an imperative subject line.
