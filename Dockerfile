@@ -18,10 +18,12 @@ COPY src src
 RUN python -m grpc_tools.protoc -Iproto --python_out=src --pyi_out=src --grpc_python_out=src \
     $(find proto -name '*.proto')
 
-# Models download to HF_HOME on first use; mount a volume there to keep them.
+# Models download to HF_HOME, and CrisperWhisper converts its model to
+# CRISPERWHISPER_CACHE, on first use; mount a volume on /models to keep both.
 ENV PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1 \
-    HF_HOME=/models
+    HF_HOME=/models \
+    CRISPERWHISPER_CACHE=/models/crisperwhisper
 
 
 FROM base AS test

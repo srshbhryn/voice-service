@@ -48,8 +48,9 @@ by a lock, since the models aren't known to be thread-safe.
   (`facebook/wav2vec2-lv-60-espeak-cv-ft`).
 - Dictionary pronunciations: espeak-ng (system package) via `phonemizer`.
 
-Models download to `HF_HOME` (default `~/.cache/huggingface`; `/models` in
-Docker). Phoneme results are approximate: a single flagged word is a hint,
+Models download to `HF_HOME` (default `~/.cache/huggingface`), and
+CrisperWhisper converts its model once into `CRISPERWHISPER_CACHE` (default
+`~/.cache/crisperwhisper`); in Docker both live under `/models`. Phoneme results are approximate: a single flagged word is a hint,
 recurring differences are the signal. Stress is not measured.
 
 ## Layout
