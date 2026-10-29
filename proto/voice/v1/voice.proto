@@ -1,0 +1,136 @@
+syntax = "proto3";
+
+package voice.v1;
+
+// Speech services: text-to-speech, and analysis of recorded speech.
+//
+// The service never touches a microphone or speakers: clients record and play
+// audio themselves and send or receive it as encoded files.
+service VoiceService {
+  // Turn text into speech.
+  rpc Synthesize(SynthesizeRequest) returns (SynthesizeResponse);
+
+  // Transcribe a recording and extract what can be measured from it:
+  // verbatim and intended text, word timings, fluency, pronunciation hints.
+  rpc Analyze(AnalyzeRequest) returns (AnalyzeResponse);
+
+  // The voices Synthesize accepts.
+  rpc ListVoices(ListVoicesRequest) returns (ListVoicesResponse);
+}
+
+message SynthesizeRequest {
+  string text = 1;
+  // A name from ListVoices. Empty = the default voice.
+  string voice = 2;
+  // 1.0 = normal, 0.8 = slower. 0 = 1.0.
+  float speed = 3;
+}
+
+message SynthesizeResponse {
+  // WAV file, mono, 16-bit PCM.
+  bytes audio = 1;
+  int32 sample_rate = 2;
+  float duration_seconds = 3;
+  // How the text was pronounced: IPA with stress marks, one entry per chunk
+  // the text was split into.
+  repeated string ipa = 4;
+}
+
+message ListVoicesRequest {}
+
+message ListVoicesResponse {
+  repeated VoiceInfo voices = 1;
+  string default_voice = 2;
+}
+
+message VoiceInfo {
+  string name = 1;
+  // Language and accent, e.g. "en-US", "en-GB".
+  string language = 2;
+  string description = 3;
+}
+
+message AnalyzeRequest {
+  // An audio file: WAV, FLAC, OGG or MP3, any sample rate, mono or stereo.
+  bytes audio = 1;
+  // Language spoken in the recording. Empty = "en". Only "en" for now.
+  string language = 2;
+  // Skip the phoneme check (faster; `pronunciation` is then unset).
+  bool skip_pronunciation = 3;
+  // Gaps between words at least this long count as pauses. 0 = 0.5 s.
+  float pause_min_seconds = 4;
+}
+
+message AnalyzeResponse {
+  float duration_seconds = 1;
+  // Speech-to-text model that produced the transcript.
+  string model = 2;
+  // Exactly what was said, with fillers ("[um]"), repeats and false starts.
+  string verbatim = 3;
+  // What the speaker meant to say: the verbatim text cleaned up.
+  string intended = 4;
+  // The words of the verbatim transcript, in order.
+  repeated Word words = 5;
+  Fluency fluency = 6;
+  // Unset when skip_pronunciation was true.
+  Pronunciation pronunciation = 7;
+}
+
+message Word {
+  string text = 1;
+  float start_seconds = 2;
+  float end_seconds = 3;
+  // A non-speech event in brackets, like "[um]" or "[laughter]".
+  bool event = 4;
+  // A filler event: [um], [uh], …
+  bool filler = 5;
+  // A cut-off word like "th-".
+  bool false_start = 6;
+  // Phones the phoneme recognizer heard during this word (IPA).
+  repeated string heard_phones = 7;
+}
+
+message Fluency {
+  int32 words_per_minute = 1;
+  int32 word_count = 2;
+  // From the first word's start to the last word's end.
+  float speaking_seconds = 3;
+  // Filler → how many times it occurred.
+  map<string, int32> fillers = 4;
+  // The same word twice in a row.
+  int32 repeats = 5;
+  int32 false_starts = 6;
+  repeated Pause pauses = 7;
+}
+
+message Pause {
+  float start_seconds = 1;
+  float seconds = 2;
+  // The word after the pause.
+  string before_word = 3;
+}
+
+// Phoneme recognition is approximate: single issues are hints, recurring
+// differences are the signal. Stress is not measured.
+message Pronunciation {
+  repeated PronunciationIssue issues = 1;
+  // Differences seen in at least two words, most frequent first.
+  repeated RecurringDifference recurring = 2;
+}
+
+message PronunciationIssue {
+  string word = 1;
+  float start_seconds = 2;
+  // Dictionary pronunciation, IPA with stress marks.
+  string expected_ipa = 3;
+  // What was heard, IPA.
+  string heard = 4;
+  // Edits from expected to heard: "θ→t" (substituted), "−d" (dropped),
+  // "+ə" (added).
+  repeated string differences = 5;
+}
+
+message RecurringDifference {
+  string difference = 1;
+  repeated string words = 2;
+}

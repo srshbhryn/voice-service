@@ -1,0 +1,26 @@
+# Python 3.12 (Kokoro doesn't support 3.13 yet). System packages: espeak-ng.
+#
+# CPU-only PyTorch: much smaller than the default CUDA build.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+transformers
+numpy
+soundfile
+soxr
+
+# Text-to-speech: Kokoro (spaCy's English model is needed by its
+# text-to-phoneme step).
+kokoro>=0.9.4
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+
+# Analysis: verbatim speech-to-text + dictionary phonemes.
+# phonemizer-fork, not phonemizer: Kokoro depends on the fork and both install
+# the same `phonemizer` module.
+crisperwhisper[ct2,convert]>=2.0.3
+phonemizer-fork
+
+# gRPC server; grpcio-tools generates the stubs from proto/.
+grpcio>=1.66
+grpcio-tools>=1.66
+grpcio-health-checking>=1.66
+grpcio-reflection>=1.66
