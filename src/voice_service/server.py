@@ -1,0 +1,137 @@
+"""gRPC server: VoiceService, plus the standard health and reflection services."""
+
+import logging
+import signal
+import threading
+from concurrent import futures
+
+import grpc
+from grpc_health.v1 import health, health_pb2, health_pb2_grpc
+from grpc_reflection.v1alpha import reflection
+
+from voice.v1 import voice_pb2, voice_pb2_grpc
+
+from . import analysis, audio, tts
+
+log = logging.getLogger(__name__)
+
+SERVICE_NAME = voice_pb2.DESCRIPTOR.services_by_name["VoiceService"].full_name
+DEFAULT_PAUSE = 0.5
+
+
+class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
+    def __init__(self, synthesizer: tts.Synthesizer, analyzer: analysis.Analyzer) -> None:
+        self.synthesizer = synthesizer
+        self.analyzer = analyzer
+
+    def ListVoices(self, request, context):
+        return voice_pb2.ListVoicesResponse(
+            voices=[voice_pb2.VoiceInfo(name=v.name, language=v.language, description=v.description)
+                    for v in tts.VOICES.values()],
+            default_voice=tts.DEFAULT_VOICE,
+        )
+
+    def Synthesize(self, request, context):
+        try:
+            speech = self.synthesizer.synthesize(request.text, request.voice or tts.DEFAULT_VOICE,
+                                                 request.speed or 1.0)
+        except ValueError as e:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
+        return voice_pb2.SynthesizeResponse(
+            audio=audio.encode_wav(speech.audio, speech.sample_rate),
+            sample_rate=speech.sample_rate,
+            duration_seconds=speech.duration,
+            ipa=speech.ipa,
+        )
+
+    def Analyze(self, request, context):
+        if request.pause_min_seconds < 0:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "pause_min_seconds can't be negative")
+        try:
+            samples = audio.decode(request.audio)
+            result = self.analyzer.analyze(samples, request.language or "en",
+                                           pronunciation=not request.skip_pronunciation)
+        except ValueError as e:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
+        return analysis_to_proto(result, request.pause_min_seconds or DEFAULT_PAUSE)
+
+
+def analysis_to_proto(result: analysis.Analysis, pause_min: float) -> voice_pb2.AnalyzeResponse:
+    stats = analysis.fluency(result, pause_min)
+    response = voice_pb2.AnalyzeResponse(
+        duration_seconds=result.duration,
+        model=result.model,
+        verbatim=result.verbatim,
+        intended=result.intended,
+        words=[
+            voice_pb2.Word(text=w.text, start_seconds=w.start, end_seconds=w.end, event=w.is_event,
+                           filler=result.is_filler(w), false_start=w.is_cutoff, heard_phones=w.heard)
+            for w in result.words
+        ],
+        fluency=voice_pb2.Fluency(
+            words_per_minute=stats.words_per_minute,
+            word_count=stats.words,
+            speaking_seconds=stats.speaking_seconds,
+            fillers=stats.fillers,
+            repeats=stats.repeats,
+            false_starts=stats.false_starts,
+            pauses=[voice_pb2.Pause(start_seconds=p.start, seconds=p.seconds, before_word=p.before)
+                    for p in stats.pauses],
+        ),
+    )
+    if result.issues is not None:
+        response.pronunciation.CopyFrom(voice_pb2.Pronunciation(
+            issues=[
+                voice_pb2.PronunciationIssue(
+                    word=i.word.key, start_seconds=i.word.start, expected_ipa=i.expected_ipa,
+                    heard="".join(analysis.split_phones(i.word.heard)), differences=i.ops)
+                for i in result.issues
+            ],
+            recurring=[voice_pb2.RecurringDifference(difference=op, words=ws)
+                       for op, ws in analysis.recurring(result.issues).items()],
+        ))
+    return response
+
+
+def build_server(servicer: VoiceServicer, address: str, workers: int = 4,
+                 max_message_mb: int = 64) -> tuple[grpc.Server, health.HealthServicer, int]:
+    """A server with all services added and bound to `address`, not started. Returns the bound port."""
+    limit = max_message_mb * 1024 * 1024
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=workers), options=[
+        ("grpc.max_receive_message_length", limit),
+        ("grpc.max_send_message_length", limit),
+    ])
+    voice_pb2_grpc.add_VoiceServiceServicer_to_server(servicer, server)
+    health_servicer = health.HealthServicer()
+    health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
+    reflection.enable_server_reflection((SERVICE_NAME, health.SERVICE_NAME, reflection.SERVICE_NAME), server)
+    port = server.add_insecure_port(address)
+    return server, health_servicer, port
+
+
+def set_health(health_servicer: health.HealthServicer, status) -> None:
+    for name in ("", SERVICE_NAME):
+        health_servicer.set(name, status)
+
+
+def serve(address: str, workers: int, asr_model: str, max_message_mb: int, preload: bool) -> None:
+    synthesizer, analyzer = tts.Synthesizer(), analysis.Analyzer(asr_model)
+    server, health_servicer, port = build_server(VoiceServicer(synthesizer, analyzer), address, workers,
+                                                 max_message_mb)
+    set_health(health_servicer, health_pb2.HealthCheckResponse.NOT_SERVING)
+    server.start()
+    log.info("listening on port %d (speech-to-text: CrisperWhisper %s)", port, asr_model)
+    if preload:
+        log.info("loading models…")
+        synthesizer.load()
+        analyzer.load()
+        log.info("models loaded")
+    set_health(health_servicer, health_pb2.HealthCheckResponse.SERVING)
+
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    stop.wait()
+    log.info("shutting down")
+    set_health(health_servicer, health_pb2.HealthCheckResponse.NOT_SERVING)
+    server.stop(grace=10).wait()
