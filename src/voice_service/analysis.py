@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .audio import ANALYSIS_RATE as SR
+from .errors import InvalidInput
 
 log = logging.getLogger(__name__)
 
@@ -299,9 +300,9 @@ class Analyzer:
     def analyze(self, audio: np.ndarray, language: str = "en", pronunciation: bool = True) -> Analysis:
         """`audio`: mono float32 samples at ANALYSIS_RATE."""
         if language not in LANGUAGES:
-            raise ValueError(f"unsupported language {language!r}; supported: {', '.join(LANGUAGES)}")
+            raise InvalidInput(f"unsupported language {language!r}; supported: {', '.join(LANGUAGES)}")
         if len(audio) < SR // 10:
-            raise ValueError("audio is shorter than 0.1 s")
+            raise InvalidInput("audio is shorter than 0.1 s")
         with self._lock:
             return self._run(audio, language, pronunciation)
 

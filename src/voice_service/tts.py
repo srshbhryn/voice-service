@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .errors import InvalidInput
+
 SAMPLE_RATE = 24000
 MAX_TEXT = 5000  # characters per request
 SPEED_RANGE = (0.5, 2.0)
@@ -63,13 +65,13 @@ class Synthesizer:
     def synthesize(self, text: str, voice: str = DEFAULT_VOICE, speed: float = 1.0) -> Speech:
         text = text.strip()
         if not text:
-            raise ValueError("no text")
+            raise InvalidInput("no text")
         if len(text) > MAX_TEXT:
-            raise ValueError(f"text is longer than {MAX_TEXT} characters")
+            raise InvalidInput(f"text is longer than {MAX_TEXT} characters")
         if voice not in VOICES:
-            raise ValueError(f"unknown voice {voice!r}; use one of: {', '.join(VOICES)}")
+            raise InvalidInput(f"unknown voice {voice!r}; use one of: {', '.join(VOICES)}")
         if not SPEED_RANGE[0] <= speed <= SPEED_RANGE[1]:
-            raise ValueError(f"speed must be between {SPEED_RANGE[0]} and {SPEED_RANGE[1]}")
+            raise InvalidInput(f"speed must be between {SPEED_RANGE[0]} and {SPEED_RANGE[1]}")
         with self._lock:
             return self._generate(text, voice, speed)
 

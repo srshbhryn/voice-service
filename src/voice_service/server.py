@@ -12,6 +12,7 @@ from grpc_reflection.v1alpha import reflection
 from voice.v1 import voice_pb2, voice_pb2_grpc
 
 from . import analysis, audio, tts
+from .errors import InvalidInput
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
         try:
             speech = self.synthesizer.synthesize(request.text, request.voice or tts.DEFAULT_VOICE,
                                                  request.speed or 1.0)
-        except ValueError as e:
+        except InvalidInput as e:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
         return voice_pb2.SynthesizeResponse(
             audio=audio.encode_wav(speech.audio, speech.sample_rate),
@@ -51,7 +52,7 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
             samples = audio.decode(request.audio)
             result = self.analyzer.analyze(samples, request.language or "en",
                                            pronunciation=not request.skip_pronunciation)
-        except ValueError as e:
+        except InvalidInput as e:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
         return analysis_to_proto(result, request.pause_min_seconds or DEFAULT_PAUSE)
 

@@ -62,14 +62,20 @@ src/voice_service/
   tts.py        # Kokoro synthesis, voice list
   analysis.py   # transcription, fluency, pronunciation; per-language settings
   audio.py      # decode uploaded files, encode WAV
+  errors.py     # InvalidInput: bad requests vs. server failures
   client.py     # reference CLI client (also the Docker healthcheck)
 src/voice/      # generated stubs (gitignored), from `make proto`
 tests/          # pytest; models are faked, nothing is downloaded
 ```
 
 The engines (`tts.Synthesizer`, `analysis.Analyzer`) know nothing about
-gRPC: they take and return plain Python/numpy values and raise `ValueError`
-for bad input. `server.py` is the only module that touches protobuf.
+gRPC: they take and return plain Python/numpy values. `server.py` is the only
+module that touches protobuf.
+
+Raise `errors.InvalidInput` for a bad request (the servicer turns it into
+`INVALID_ARGUMENT` with its message), never a bare `ValueError`: anything else
+that escapes is a server failure and must not be reported as the client's
+fault.
 
 ## Running
 

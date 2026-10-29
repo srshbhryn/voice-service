@@ -103,3 +103,19 @@ def test_analyze_rejects_bad_input(stub, request_):
     with pytest.raises(grpc.RpcError) as e:
         stub.Analyze(request_)
     assert e.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+class BrokenAnalyzer(analysis.Analyzer):
+    def _run(self, audio, language, pronunciation):
+        raise ValueError("a bug inside the engine")
+
+
+def test_engine_failure_is_not_blamed_on_the_client():
+    server, _, port = build_server(VoiceServicer(FakeSynthesizer(), BrokenAnalyzer()), "localhost:0")
+    server.start()
+    try:
+        with grpc.insecure_channel(f"localhost:{port}") as channel, pytest.raises(grpc.RpcError) as e:
+            voice_pb2_grpc.VoiceServiceStub(channel).Analyze(voice_pb2.AnalyzeRequest(audio=wav(1.0)))
+        assert e.value.code() == grpc.StatusCode.UNKNOWN
+    finally:
+        server.stop(grace=None)
