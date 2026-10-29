@@ -65,6 +65,7 @@ src/voice_service/
   audio.py      # decode uploaded files, encode WAV
   errors.py     # InvalidInput: bad requests vs. server failures
   client.py     # reference CLI client (also the Docker healthcheck)
+src/voice_client/  # client library for other projects (to be pip-installable)
 src/voice/      # generated stubs (gitignored), from `make proto`
 tests/          # pytest; models are faked, nothing is downloaded
 ```
@@ -128,6 +129,9 @@ non-root user and has a healthcheck based on the gRPC health service.
 ## Conventions
 
 - Keep engines free of I/O and gRPC; keep the servicer thin.
+- Keep `voice_client` independent of the server: it may import only grpcio,
+  protobuf, grpcio-health-checking and the `voice.v1` stubs, and returns its
+  own dataclasses, not protobuf messages. Mirror proto changes in its types.
 - Log with `logging`, never `print`, in server code.
 - Tests must not download models: fake engines by overriding `_generate` /
   `_run`, as `tests/test_server.py` does.
