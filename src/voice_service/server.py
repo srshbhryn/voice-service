@@ -30,7 +30,11 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
         self.synthesizer = synthesizer
         self.analyzer = analyzer
 
-    def ListVoices(self, request, context):
+    def ListVoices(
+        self,
+        request: voice_pb2.ListVoicesRequest,
+        context: grpc.ServicerContext,
+    ) -> voice_pb2.ListVoicesResponse:
         return voice_pb2.ListVoicesResponse(
             voices=[
                 voice_pb2.VoiceInfo(
@@ -43,7 +47,11 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
             default_voice=tts.DEFAULT_VOICE,
         )
 
-    def Synthesize(self, request, context):
+    def Synthesize(
+        self,
+        request: voice_pb2.SynthesizeRequest,
+        context: grpc.ServicerContext,
+    ) -> voice_pb2.SynthesizeResponse:
         try:
             speech = self.synthesizer.synthesize(
                 request.text,
@@ -59,7 +67,11 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
             ipa=speech.ipa,
         )
 
-    def Analyze(self, request, context):
+    def Analyze(
+        self,
+        request: voice_pb2.AnalyzeRequest,
+        context: grpc.ServicerContext,
+    ) -> voice_pb2.AnalyzeResponse:
         if request.pause_min_seconds < 0:
             context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
