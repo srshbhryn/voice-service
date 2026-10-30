@@ -7,8 +7,29 @@ A gRPC service for speech, running locally on CPU:
   word timings, fluency stats and pronunciation hints out.
 
 The service never records or plays audio: clients send and receive encoded
-audio files (WAV, FLAC, OGG, MP3). The API is
-[proto/voice/v1/voice.proto](proto/voice/v1/voice.proto).
+audio files (WAV, FLAC, OGG, MP3), and record and play them themselves.
+
+This repository holds the server and `voice-client`, a Python client library
+for using it from other projects.
+
+## API
+
+The contract is [proto/voice/v1/voice.proto](proto/voice/v1/voice.proto)
+(package `voice.v1`, service `VoiceService`); its comments document every
+field.
+
+| RPC | Takes | Returns |
+|---|---|---|
+| `Synthesize` | text, voice, speed | WAV bytes, sample rate, duration, the IPA it was pronounced with |
+| `Analyze` | an audio file, language, skip pronunciation, min pause length | verbatim and intended text, words with timings, fluency stats, pronunciation issues |
+| `ListVoices` | | the voices `Synthesize` accepts, and the default |
+
+Unset fields (empty string, 0) mean "use the default". Bad input fails with
+`INVALID_ARGUMENT` and a readable message. The server also serves the
+standard gRPC health service (`SERVING` once ready) and reflection.
+
+Pronunciation results are approximate: a single flagged word is a hint,
+differences that recur across words are the signal. Stress is not measured.
 
 ## Run the server
 
@@ -39,7 +60,11 @@ For a smaller, faster speech-to-text model and to load everything up front:
 PYTHONPATH=src .venv/bin/python -m voice_service --asr-model small --preload
 ```
 
-Settings (flag / env var / default):
+Models download on first use to `HF_HOME` (default `~/.cache/huggingface`),
+and the speech-to-text model is converted once into `CRISPERWHISPER_CACHE`
+(default `~/.cache/crisperwhisper`).
+
+### Settings
 
 | Flag | Env var | Default |
 |---|---|---|
@@ -50,45 +75,27 @@ Settings (flag / env var / default):
 | `--preload` | `VOICE_PRELOAD=1` | off |
 | `--log-level` | `VOICE_LOG_LEVEL` | `INFO` |
 
-## Use a client
+With Docker, pass them as env vars: `docker run -e VOICE_ASR_MODEL=small …`.
 
-The client examples below run from this repository and need the stubs from
-`make proto` (also when the server runs in Docker).
+## Python client: `voice-client`
 
-### Command line
+A small library for calling the service from other projects. It depends only
+on `grpcio`, `protobuf` and `grpcio-health-checking` (none of the server's
+models), needs Python 3.10+, and returns plain dataclasses.
 
-```bash
-PYTHONPATH=src .venv/bin/python -m voice_service.client health
-PYTHONPATH=src .venv/bin/python -m voice_service.client voices
-PYTHONPATH=src .venv/bin/python -m voice_service.client say "Hello there" -o hello.wav
-PYTHONPATH=src .venv/bin/python -m voice_service.client analyze hello.wav
-```
+### Install
 
-The server address comes from `--address` or `VOICE_SERVER` (default
-`localhost:50051`).
-
-### Python library
-
-`voice_client` is a small client library for other projects. It depends only
-on `grpcio`, `protobuf` and `grpcio-health-checking`, and returns plain
-dataclasses. Install it in the other project's environment, from a checkout
-of this repository or straight from git:
+From a checkout of this repository, or straight from git:
 
 ```bash
 pip install /path/to/voice-service
 pip install "voice-client @ git+<repo-url>"
 ```
 
-The `voice-client` distribution contains only the client: `voice_client` and
-the `voice.v1` gRPC stubs, generated from the `.proto` when it is built. To
-build an sdist and wheel into `dist/` (to publish, or install elsewhere):
+The package contains only the client: `voice_client` and the `voice.v1` gRPC
+stubs, generated from the `.proto` when it is built.
 
-```bash
-make dist
-```
-
-Within this repository you can also skip installing it and put `src/` on
-`PYTHONPATH`, as below.
+### Use
 
 ```python
 from pathlib import Path
@@ -113,34 +120,56 @@ with VoiceClient("localhost:50051") as voice:
         print(issue.word, issue.expected_ipa, "->", issue.heard, issue.differences)
 ```
 
-```bash
-PYTHONPATH=src .venv/bin/python example.py
-```
+| Method | Returns |
+|---|---|
+| `VoiceClient(address="localhost:50051", *, max_message_mb=64, credentials=None)` | a client; pass `credentials` (e.g. `grpc.ssl_channel_credentials()`) for TLS |
+| `synthesize(text, *, voice="", speed=0.0, timeout=120)` | `Speech`: `audio` (WAV bytes), `sample_rate`, `duration_seconds`, `ipa` |
+| `analyze(audio, *, language="", skip_pronunciation=False, pause_min_seconds=0.0, timeout=600)` | `Analysis`: `verbatim`, `intended`, `words`, `fluency`, `pronunciation` (`None` when skipped) |
+| `list_voices(*, timeout=10)` | `Voices`: `voices` (name, language, description), `default` |
+| `is_ready(*, timeout=3)` | `True` once the server is up and serving |
 
-Failed calls raise `voice_client.VoiceError`: `InvalidInputError` for bad
-input (the message says why), `ServiceUnavailableError` when the server can't
-be reached.
+One client is thread-safe and should be reused. Failed calls raise
+`voice_client.VoiceError`: `InvalidInputError` for bad input (the message
+says why), `ServiceUnavailableError` when the server can't be reached.
 
 If the server didn't preload the models, the first `synthesize` or `analyze`
-call is slow while they load; the default timeouts (120 s and 600 s) allow
-for that.
+call is slow while they load; the default timeouts allow for that.
 
-### Other languages
+### Build
 
-Generate a client from [proto/voice/v1/voice.proto](proto/voice/v1/voice.proto)
-with your language's gRPC tooling. The server also supports reflection, so
-`grpcurl` works without the `.proto` file:
+```bash
+make dist   # sdist and wheel into dist/
+```
+
+## Other clients
+
+**Command line**, from this repository (after `make proto`):
+
+```bash
+PYTHONPATH=src .venv/bin/python -m voice_service.client health
+PYTHONPATH=src .venv/bin/python -m voice_service.client voices
+PYTHONPATH=src .venv/bin/python -m voice_service.client say "Hello there" -o hello.wav
+PYTHONPATH=src .venv/bin/python -m voice_service.client analyze hello.wav
+```
+
+The server address comes from `--address` or `VOICE_SERVER` (default
+`localhost:50051`).
+
+**Other languages**: generate a client from
+[proto/voice/v1/voice.proto](proto/voice/v1/voice.proto) with your language's
+gRPC tooling. Thanks to reflection, `grpcurl` works without the `.proto` file:
 
 ```bash
 grpcurl -plaintext localhost:50051 list
 grpcurl -plaintext -d '{"text": "Hello"}' localhost:50051 voice.v1.VoiceService/Synthesize
 ```
 
-## Tests
+## Development
 
 ```bash
-make test          # locally
-make docker-test   # in Docker
+make test          # tests, locally
+make docker-test   # tests, in Docker
 ```
 
-The models are faked in tests, so nothing is downloaded.
+The models are faked in tests, so nothing is downloaded. Contributor notes
+(layout, conventions, evolving the API) are in [CLAUDE.md](CLAUDE.md).
