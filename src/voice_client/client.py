@@ -1,8 +1,11 @@
 """VoiceClient: a blocking client for VoiceService."""
 
 import os
+from collections.abc import Callable
+from typing import TypeVar
 
 import grpc
+from google.protobuf.message import Message
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from voice.v1 import voice_pb2, voice_pb2_grpc
@@ -29,6 +32,8 @@ SYNTHESIZE_TIMEOUT = 120.0
 # CPU transcription of a few minutes of audio can take a while.
 ANALYZE_TIMEOUT = 600.0
 LIST_VOICES_TIMEOUT = 10.0
+
+_Response = TypeVar("_Response")
 
 
 class VoiceClient:
@@ -166,11 +171,15 @@ class VoiceClient:
     def __enter__(self) -> "VoiceClient":
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
     @staticmethod
-    def _call(method, request, timeout):
+    def _call(
+        method: Callable[..., _Response],
+        request: Message,
+        timeout: float | None,
+    ) -> _Response:
         try:
             return method(request, timeout=timeout)
         except grpc.RpcError as e:
