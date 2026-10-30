@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 IMAGE ?= voice-service
 PROTOS := $(shell find proto -name '*.proto')
 
-.PHONY: proto run test docker docker-test
+.PHONY: proto run test dist docker docker-test
 
 # Stubs go to src/voice/ (gitignored), importable as voice.v1.voice_pb2.
 proto:
@@ -13,6 +13,11 @@ run: proto
 
 test: proto
 	$(PYTHON) -m pytest
+
+# The client library's sdist and wheel (voice-client), into dist/.
+dist:
+	rm -rf dist build
+	$(PYTHON) -m build
 
 docker:
 	docker build -t $(IMAGE) .

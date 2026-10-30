@@ -1,0 +1,4 @@
+# The sdist needs the .proto files to generate the stubs when it is built.
+graft proto
+# The tests need the server, which this distribution leaves out.
+prune tests

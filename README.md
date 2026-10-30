@@ -71,8 +71,24 @@ The server address comes from `--address` or `VOICE_SERVER` (default
 
 `voice_client` is a small client library for other projects. It depends only
 on `grpcio`, `protobuf` and `grpcio-health-checking`, and returns plain
-dataclasses. (It will be pip-installable later; for now put `src/` on
-`PYTHONPATH`.)
+dataclasses. Install it in the other project's environment, from a checkout
+of this repository or straight from git:
+
+```bash
+pip install /path/to/voice-service
+pip install "voice-client @ git+<repo-url>"
+```
+
+The `voice-client` distribution contains only the client: `voice_client` and
+the `voice.v1` gRPC stubs, generated from the `.proto` when it is built. To
+build an sdist and wheel into `dist/` (to publish, or install elsewhere):
+
+```bash
+make dist
+```
+
+Within this repository you can also skip installing it and put `src/` on
+`PYTHONPATH`, as below.
 
 ```python
 from pathlib import Path

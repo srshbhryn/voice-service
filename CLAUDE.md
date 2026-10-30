@@ -65,7 +65,7 @@ src/voice_service/
   audio.py      # decode uploaded files, encode WAV
   errors.py     # InvalidInput: bad requests vs. server failures
   client.py     # reference CLI client (also the Docker healthcheck)
-src/voice_client/  # client library for other projects (to be pip-installable)
+src/voice_client/  # client library for other projects (the `voice-client` distribution)
 src/voice/      # generated stubs (gitignored), from `make proto`
 tests/          # pytest; models are faked, nothing is downloaded
 ```
@@ -102,6 +102,21 @@ PYTHONPATH=src .venv/bin/python -m voice_service.client voices
 PYTHONPATH=src .venv/bin/python -m voice_service.client say "Hello there" -o hello.wav
 PYTHONPATH=src .venv/bin/python -m voice_service.client analyze speech.wav
 ```
+
+### Client package
+
+`pyproject.toml` / `setup.py` / `MANIFEST.in` build only the client library,
+as `voice-client`: `voice_client` plus the `voice.v1` stubs, generated from
+`proto/` at build time (`setup.py` runs protoc). Its grpcio and protobuf
+requirements are taken from the grpcio-tools that generated the stubs, since
+generated code refuses older runtimes. The server is not packaged.
+
+```
+make dist                 # sdist + wheel into dist/
+pip install .             # or `pip install -e .` while developing
+```
+
+Bump `version` in `pyproject.toml` when the client or the proto changes.
 
 ### Docker
 
