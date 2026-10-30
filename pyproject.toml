@@ -77,6 +77,7 @@ module = [
     "grpc_health.*",  # its typeshed stubs leave out the stubs' methods
     "kokoro.*",
     "phonemizer.*",
+    "runpod",
     "soundfile",
     "soxr",
 ]

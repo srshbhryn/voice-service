@@ -37,11 +37,13 @@ def test_fluency():
         Word("thing", 2.1, 2.5),
     ]
     stats = analysis.fluency(make_analysis(words), pause_min=0.5)
-    assert stats.words == 5
+    assert stats.word_count == 5
     assert stats.fillers == {"um": 1}
     assert stats.repeats == 1
     assert stats.false_starts == 1
-    assert [(p.start, p.seconds, p.before) for p in stats.pauses] == [
+    assert [
+        (p.start_seconds, p.seconds, p.before_word) for p in stats.pauses
+    ] == [
         (1.1, 1.0, "thing"),
     ]
     assert stats.words_per_minute == round(5 / 2.5 * 60)
@@ -49,7 +51,11 @@ def test_fluency():
 
 def test_fluency_of_silence():
     stats = analysis.fluency(make_analysis([]), pause_min=0.5)
-    assert (stats.words, stats.words_per_minute, stats.pauses) == (0, 0, [])
+    assert (stats.word_count, stats.words_per_minute, stats.pauses) == (
+        0,
+        0,
+        [],
+    )
 
 
 def test_recurring_needs_two_words():

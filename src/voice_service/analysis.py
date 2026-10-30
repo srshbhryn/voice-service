@@ -182,15 +182,15 @@ class Analysis:
 
 @dataclass
 class Pause:
-    start: float
+    start_seconds: float
     seconds: float
-    before: str
+    before_word: str
 
 
 @dataclass
 class Fluency:
     words_per_minute: int
-    words: int
+    word_count: int
     speaking_seconds: float
     fillers: dict[str, int]
     repeats: int
@@ -381,7 +381,7 @@ def fluency(result: Analysis, pause_min: float) -> Fluency:
     fillers = Counter(w.key for w in words if result.is_filler(w))
     return Fluency(
         words_per_minute=round(len(speech) / span * 60) if span else 0,
-        words=len(speech),
+        word_count=len(speech),
         speaking_seconds=round(span, 1),
         fillers=dict(fillers.most_common()),
         repeats=sum(

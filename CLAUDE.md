@@ -69,8 +69,10 @@ differences are the signal. Stress is not measured.
 proto/voice/v1/voice.proto   # the API
 src/voice_service/
   __main__.py   # `python -m voice_service <command>`, see cli.py
-  cli.py        # commands (serve, download), flags / VOICE_* env vars
-  server.py     # gRPC servicer, proto conversion, server setup
+  cli.py        # commands, flags / VOICE_* env vars
+  service.py    # VoiceService: the operations every frontend calls
+  grpc_server.py     # frontend: gRPC servicer, proto conversion, setup
+  runpod_handler.py  # frontend: RunPod serverless jobs (JSON)
   models.py     # model specs, the models directory, device choice
   download.py   # installs models into the models directory
   tts.py        # Kokoro synthesis, voice list
@@ -84,14 +86,25 @@ src/voice/      # generated stubs (gitignored), from `make proto`
 tests/          # pytest; models are faked, nothing is downloaded
 ```
 
-The engines (`tts.Synthesizer`, `analysis.Analyzer`) know nothing about
-gRPC: they take and return plain Python/numpy values. `server.py` is the only
-module that touches protobuf.
+Three layers:
 
-Raise `errors.InvalidInput` for a bad request (the servicer turns it into
-`INVALID_ARGUMENT` with its message), never a bare `ValueError`: anything else
-that escapes is a server failure and must not be reported as the client's
-fault. `errors.ModelMissing` becomes `FAILED_PRECONDITION`.
+- **Engines** (`tts.Synthesizer`, `analysis.Analyzer`) run the models on
+  plain Python/numpy values (samples, not files).
+- **The service** (`service.VoiceService`) is what every frontend calls:
+  audio in and out as encoded files (bytes), arguments and results named and
+  shaped like the proto, empty arguments meaning the API's defaults.
+- **Frontends** only translate between the service and a wire format:
+  `grpc_server.py` (protobuf; the only module that touches it),
+  `runpod_handler.py` (JSON jobs, audio as base64), and the `say` /
+  `analyze` / `voices` commands in `cli.py` (files and JSON, in process).
+  The RunPod output and the CLI's JSON are `dataclasses.asdict` of the
+  service's results, so they match the proto's field names.
+
+Raise `errors.InvalidInput` for a bad request (gRPC: `INVALID_ARGUMENT` with
+its message; RunPod: `{"error": message}`; CLI: exits with it), never a bare
+`ValueError`: anything else that escapes is a server failure and must not be
+reported as the client's fault. `errors.ModelMissing` is reported the same
+way, as `FAILED_PRECONDITION` in gRPC.
 
 ## Running
 
@@ -107,8 +120,9 @@ make lint    # ruff check, ruff format --check, mypy
 make format  # ruff check --fix, ruff format
 ```
 
-Commands: `serve` (gRPC) and `download` (`--force` to reinstall,
-`--asr-model small medium …` for several sizes). Configuration (flag / env
+Commands: `serve` (gRPC), `runpod` (RunPod serverless worker), `download`
+(`--force` to reinstall, `--asr-model small medium …` for several sizes),
+and `voices`, `say`, `analyze`, which run in process, without a server. Configuration (flag / env
 var / default): `--models-dir` `VOICE_MODELS_DIR` `~/.cache/voice-service`;
 `--device` `VOICE_DEVICE` auto; `--asr-model` `VOICE_ASR_MODEL` medium;
 `--log-level` `VOICE_LOG_LEVEL` INFO; for `serve` also `--address`
@@ -157,13 +171,16 @@ non-root user and has a healthcheck based on the gRPC health service.
   real recordings; `LOOSE` and `SPLIT` were tuned for English.
 - **New TTS voice or language**: add it to `tts.VOICES`. Kokoro's non-English
   pipelines need extra packages; add them to `requirements.txt`.
-- **New RPC**: proto first, then `make proto`, then the engine (plain
-  Python), then the servicer method and its proto conversion, then a test in
-  `tests/test_server.py` with a fake engine.
+- **New operation**: proto first, then `make proto`, then the engine (plain
+  Python), then the `VoiceService` method and its result dataclasses (named
+  like the proto), then each frontend: the servicer method and its proto
+  conversion, the RunPod operation (`runpod_handler.OPERATIONS`), the CLI
+  command; then tests with fake engines (`tests/fakes.py`).
 
 ## Conventions
 
-- Keep engines free of I/O and gRPC; keep the servicer thin.
+- Keep engines free of I/O and gRPC; keep the frontends thin: defaults,
+  validation and shaping results belong in the service.
 - Keep `voice_client` independent of the server: it may import only grpcio,
   protobuf, grpcio-health-checking and the `voice.v1` stubs, and returns its
   own dataclasses, not protobuf messages. Mirror proto changes in its types.
@@ -183,7 +200,7 @@ non-root user and has a healthcheck based on the gRPC health service.
   docstrings by hand.
 - Log with `logging`, never `print`, in server code.
 - Tests must not download models: fake engines by overriding `_generate` /
-  `_run`, as `tests/test_server.py` does, and fake `download.fetch`.
+  `_run`, as `tests/fakes.py` does, and fake `download.fetch`.
 - Don't commit generated code (`src/voice/`) or model files.
 - Small, meaningful commits: each does one thing, can be described by a
   short imperative subject line, and leaves the project working (tests and

@@ -1,56 +1,30 @@
 """The gRPC layer end to end, over a real channel, with the models faked out."""
 
 import io
-from pathlib import Path
 
 import grpc
-import numpy as np
 import pytest
 import soundfile as sf
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
+from fakes import (
+    NO_MODELS,
+    BrokenAnalyzer,
+    FakeAnalyzer,
+    FakeSynthesizer,
+    fake_service,
+    wav,
+)
 from voice.v1 import voice_pb2, voice_pb2_grpc
-from voice_service import analysis, tts
-from voice_service.analysis import Analysis, Issue, Word
-from voice_service.models import ModelStore
-from voice_service.server import VoiceServicer, build_server, set_health
-
-# Engines whose models are never loaded; nothing is installed here.
-NO_MODELS = ModelStore(Path("/nonexistent"))
-
-
-class FakeSynthesizer(tts.Synthesizer):
-    def _generate(self, text, voice, speed):
-        return tts.Speech(
-            np.zeros(tts.SAMPLE_RATE // 10, np.float32),
-            tts.SAMPLE_RATE,
-            [f"ipa of {text}"],
-        )
-
-
-class FakeAnalyzer(analysis.Analyzer):
-    def _run(self, audio, language, pronunciation):
-        words = [
-            Word("I", 0.0, 0.2),
-            Word("[um]", 0.3, 0.5),
-            Word("think", 1.5, 1.9, heard=["t", "ɪ", "ŋ", "k"]),
-        ]
-        issues = [Issue(words[2], "θˈɪŋk", ["θ→t"])] if pronunciation else None
-        return Analysis(
-            len(audio) / 16000,
-            "fake",
-            language,
-            words,
-            "I [um] think",
-            "I think",
-            issues,
-        )
+from voice_service import tts
+from voice_service.grpc_server import VoiceServicer, build_server, set_health
+from voice_service.service import VoiceService
 
 
 @pytest.fixture(scope="module")
 def channel():
     server, health_servicer, port = build_server(
-        VoiceServicer(FakeSynthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
+        VoiceServicer(fake_service()),
         "localhost:0",
     )
     set_health(health_servicer, health_pb2.HealthCheckResponse.SERVING)
@@ -63,17 +37,6 @@ def channel():
 @pytest.fixture
 def stub(channel):
     return voice_pb2_grpc.VoiceServiceStub(channel)
-
-
-def wav(seconds: float, sample_rate: int = 44100, channels: int = 2) -> bytes:
-    buf = io.BytesIO()
-    sf.write(
-        buf,
-        np.zeros((int(seconds * sample_rate), channels), np.float32),
-        sample_rate,
-        format="WAV",
-    )
-    return buf.getvalue()
 
 
 def test_health(channel):
@@ -154,14 +117,11 @@ def test_analyze_rejects_bad_input(stub, request_):
     assert e.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
 
-class BrokenAnalyzer(analysis.Analyzer):
-    def _run(self, audio, language, pronunciation):
-        raise ValueError("a bug inside the engine")
-
-
 def test_engine_failure_is_not_blamed_on_the_client():
     server, _, port = build_server(
-        VoiceServicer(FakeSynthesizer(NO_MODELS), BrokenAnalyzer(NO_MODELS)),
+        VoiceServicer(
+            VoiceService(FakeSynthesizer(NO_MODELS), BrokenAnalyzer(NO_MODELS)),
+        ),
         "localhost:0",
     )
     server.start()
@@ -180,7 +140,9 @@ def test_engine_failure_is_not_blamed_on_the_client():
 
 def test_missing_models_are_a_failed_precondition():
     server, _, port = build_server(
-        VoiceServicer(tts.Synthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
+        VoiceServicer(
+            VoiceService(tts.Synthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
+        ),
         "localhost:0",
     )
     server.start()

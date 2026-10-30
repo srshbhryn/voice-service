@@ -108,6 +108,43 @@ torch (`requirements.txt` installs the CPU build):
 
 With Docker, pass them as env vars: `docker run -e VOICE_ASR_MODEL=small …`.
 
+### Without a server
+
+Each operation also runs in process, from the command line, with the same
+models and settings (`--models-dir`, `--device`, `--asr-model`):
+
+```bash
+PYTHONPATH=src .venv/bin/python -m voice_service voices
+PYTHONPATH=src .venv/bin/python -m voice_service say "Hello there" -o hello.wav
+PYTHONPATH=src .venv/bin/python -m voice_service analyze hello.wav > analysis.json
+```
+
+`analyze` prints the same JSON as the RunPod worker returns.
+
+## RunPod serverless
+
+`python -m voice_service runpod` runs the service as a
+[RunPod](https://www.runpod.io/) serverless worker: it loads the installed
+models, then takes jobs. A job's `input` names an `operation` and its
+arguments, named as in the gRPC API, with audio files as base64:
+
+```json
+{"input": {"operation": "synthesize", "text": "Hello", "voice": "bf_emma"}}
+{"input": {"operation": "analyze", "audio_base64": "UklGR...", "skip_pronunciation": true}}
+{"input": {"operation": "voices"}}
+```
+
+The output is the matching gRPC response as JSON (proto field names), with
+`audio_base64` for synthesized audio and `pronunciation: null` when skipped.
+Bad input, or a model that isn't installed, gives `{"error": "..."}`, which
+RunPod reports as a failed job. RunPod's own options for trying a worker
+locally are passed on:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m voice_service runpod \
+    --test_input '{"input": {"operation": "synthesize", "text": "Hello"}}'
+```
+
 ## Python client: `voice-client`
 
 A small library for calling the service from other projects. It depends only

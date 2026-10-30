@@ -24,3 +24,6 @@ grpcio>=1.66
 grpcio-tools>=1.66
 grpcio-health-checking>=1.66
 grpcio-reflection>=1.66
+
+# RunPod serverless worker (`python -m voice_service runpod`).
+runpod

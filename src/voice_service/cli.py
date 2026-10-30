@@ -1,25 +1,32 @@
 """Command line: python -m voice_service <command> [options]
 
-    serve      run the gRPC server
-    download   install the models into the models directory
-
-Every option can also be set with an environment variable (shown in
-`<command> --help`).
+Serve over gRPC or as a RunPod worker, install the models, or run each
+operation here, without a server. Every option can also be set with an
+environment variable (shown in `<command> --help`).
 """
 
 import argparse
+import dataclasses
+import json
 import logging
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from . import analysis, models, tts
-from .errors import SetupError
+from .errors import InvalidInput, SetupError
+from .service import VoiceService
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    args = parser().parse_args(argv)
+    root = parser()
+    args, unknown = root.parse_known_args(argv)
+    # The RunPod library reads its own options (--test_input, --rp_serve_api,
+    # …) from the command line.
+    if unknown and args.run is not runpod:
+        root.error(f"unrecognized arguments: {' '.join(unknown)}")
     logging.basicConfig(
         level=args.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -31,24 +38,64 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     try:
         args.run(args)
-    except SetupError as e:
+    except (InvalidInput, SetupError) as e:
         sys.exit(f"error: {e}")
 
 
-def serve(args: argparse.Namespace) -> None:
+def service(args: argparse.Namespace) -> VoiceService:
+    """The service, for commands that run models."""
     offline()
-    # Imported here so --help works before `make proto`.
-    from .server import serve
+    return VoiceService.create(args.models_dir, args.device, args.asr_model)
 
-    store = models.ModelStore(args.models_dir)
-    device = models.resolve_device(args.device)
+
+def serve(args: argparse.Namespace) -> None:
+    # Imported here so other commands work before `make proto`.
+    from .grpc_server import serve
+
     serve(
-        tts.Synthesizer(store, device),
-        analysis.Analyzer(store, args.asr_model, device),
+        service(args),
         args.address,
         args.workers,
         args.max_message_mb,
         args.preload,
+    )
+
+
+def runpod(args: argparse.Namespace) -> None:
+    from .runpod_handler import start
+
+    start(service(args))
+
+
+def voices(args: argparse.Namespace) -> None:
+    # Listing voices needs no models, so no device either.
+    print_json(VoiceService.create(args.models_dir, "cpu").voices())
+
+
+def say(args: argparse.Namespace) -> None:
+    speech = service(args).synthesize(args.text, args.voice, args.speed)
+    args.out.write_bytes(speech.audio)
+    print("\n".join(speech.ipa))
+
+
+def analyze(args: argparse.Namespace) -> None:
+    try:
+        audio = args.audio.read_bytes()
+    except OSError as e:
+        raise InvalidInput(f"can't read {args.audio}: {e.strerror}") from None
+    report = service(args).analyze(
+        audio,
+        args.language,
+        args.no_pronunciation,
+        args.pause,
+    )
+    print_json(report)
+
+
+def print_json(result: Any) -> None:
+    """A service result as JSON, as the RunPod worker returns it."""
+    print(
+        json.dumps(dataclasses.asdict(result), ensure_ascii=False, indent=2),
     )
 
 
@@ -148,6 +195,17 @@ def parser() -> argparse.ArgumentParser:
     )
 
     cmd = commands.add_parser(
+        "runpod",
+        parents=[common, engines],
+        help="run as a RunPod serverless worker",
+        description="Take jobs from RunPod; see runpod_handler.py for their "
+        "input and output. Loads the installed models first. The RunPod "
+        "library's own options (--test_input, --rp_serve_api, …) are "
+        "passed on to it.",
+    )
+    cmd.set_defaults(run=runpod)
+
+    cmd = commands.add_parser(
         "download",
         parents=[common],
         help="install the models into the models directory",
@@ -167,5 +225,41 @@ def parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help="download and install again even if already installed",
+    )
+
+    cmd = commands.add_parser(
+        "voices",
+        parents=[common],
+        help="list the voices `say` accepts, as JSON",
+    )
+    cmd.set_defaults(run=voices)
+
+    cmd = commands.add_parser(
+        "say",
+        parents=[common, engines],
+        help="synthesize text to a WAV file; prints its IPA",
+        description="Synthesize text in this process, without a server.",
+    )
+    cmd.set_defaults(run=say)
+    cmd.add_argument("text")
+    cmd.add_argument("-o", "--out", type=Path, required=True)
+    cmd.add_argument("-v", "--voice", default="", help="default af_heart")
+    cmd.add_argument("-s", "--speed", type=float, default=0.0)
+
+    cmd = commands.add_parser(
+        "analyze",
+        parents=[common, engines],
+        help="analyze an audio file; prints JSON",
+        description="Analyze a recording in this process, without a server.",
+    )
+    cmd.set_defaults(run=analyze)
+    cmd.add_argument("audio", type=Path)
+    cmd.add_argument("--language", default="", help="default en")
+    cmd.add_argument("--no-pronunciation", action="store_true")
+    cmd.add_argument(
+        "--pause",
+        type=float,
+        default=0.0,
+        help="min pause length in seconds (default 0.5)",
     )
     return root
