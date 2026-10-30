@@ -3,6 +3,7 @@ import pytest
 
 from voice_service import analysis
 from voice_service.analysis import Analysis, Issue, Word
+from voice_service.models import ModelStore
 
 
 def test_diff_substitution_drop_and_add():
@@ -65,10 +66,11 @@ def test_recurring_needs_two_words():
     assert analysis.recurring(issues) == {"θ→t": ["think", "three"]}
 
 
-def test_analyzer_rejects_bad_input():
+def test_analyzer_rejects_bad_input(tmp_path):
+    store = ModelStore(tmp_path)
     with pytest.raises(ValueError, match="model size"):
-        analysis.Analyzer("huge")
-    analyzer = analysis.Analyzer()
+        analysis.Analyzer(store, "huge")
+    analyzer = analysis.Analyzer(store)
     with pytest.raises(ValueError, match="language"):
         analyzer.analyze(np.zeros(16000, np.float32), language="xx")
     with pytest.raises(ValueError, match="shorter"):

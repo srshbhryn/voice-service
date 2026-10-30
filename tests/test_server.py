@@ -1,6 +1,7 @@
 """The gRPC layer end to end, over a real channel, with the models faked out."""
 
 import io
+from pathlib import Path
 
 import grpc
 import numpy as np
@@ -11,7 +12,11 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 from voice.v1 import voice_pb2, voice_pb2_grpc
 from voice_service import analysis, tts
 from voice_service.analysis import Analysis, Issue, Word
+from voice_service.models import ModelStore
 from voice_service.server import VoiceServicer, build_server, set_health
+
+# Engines whose models are never loaded; nothing is installed here.
+NO_MODELS = ModelStore(Path("/nonexistent"))
 
 
 class FakeSynthesizer(tts.Synthesizer):
@@ -45,7 +50,7 @@ class FakeAnalyzer(analysis.Analyzer):
 @pytest.fixture(scope="module")
 def channel():
     server, health_servicer, port = build_server(
-        VoiceServicer(FakeSynthesizer(), FakeAnalyzer()),
+        VoiceServicer(FakeSynthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
         "localhost:0",
     )
     set_health(health_servicer, health_pb2.HealthCheckResponse.SERVING)
@@ -156,7 +161,7 @@ class BrokenAnalyzer(analysis.Analyzer):
 
 def test_engine_failure_is_not_blamed_on_the_client():
     server, _, port = build_server(
-        VoiceServicer(FakeSynthesizer(), BrokenAnalyzer()),
+        VoiceServicer(FakeSynthesizer(NO_MODELS), BrokenAnalyzer(NO_MODELS)),
         "localhost:0",
     )
     server.start()
@@ -169,5 +174,25 @@ def test_engine_failure_is_not_blamed_on_the_client():
                 voice_pb2.AnalyzeRequest(audio=wav(1.0)),
             )
         assert e.value.code() == grpc.StatusCode.UNKNOWN
+    finally:
+        server.stop(grace=None)
+
+
+def test_missing_models_are_a_failed_precondition():
+    server, _, port = build_server(
+        VoiceServicer(tts.Synthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
+        "localhost:0",
+    )
+    server.start()
+    try:
+        with (
+            grpc.insecure_channel(f"localhost:{port}") as channel,
+            pytest.raises(grpc.RpcError) as e,
+        ):
+            voice_pb2_grpc.VoiceServiceStub(channel).Synthesize(
+                voice_pb2.SynthesizeRequest(text="Hello"),
+            )
+        assert e.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+        assert "download" in e.value.details()
     finally:
         server.stop(grace=None)

@@ -15,12 +15,14 @@ import time
 import warnings
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .audio import ANALYSIS_RATE as SR
 from .errors import InvalidInput
+from .models import ModelSpec, ModelStore
 
 if TYPE_CHECKING:
     from crisperwhisper import CrisperWhisperModel
@@ -29,8 +31,53 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+PhonemeRecognizer = tuple["ProcessorMixin", "PreTrainedModel"]
+
 MODEL_SIZES = ("small", "medium", "turbo", "large")
-PHONEME_MODEL = "facebook/wav2vec2-lv-60-espeak-cv-ft"
+# Speech-to-text weights are converted to CTranslate2 int8 when downloaded;
+# the GPU computes in float16 on top of them.
+WHISPER_QUANTIZATION = "int8"
+COMPUTE_TYPES = {"cpu": "int8", "cuda": "int8_float16"}
+
+
+def convert_whisper(source: Path, target: Path) -> None:
+    """A Hugging Face CrisperWhisper checkpoint → a CTranslate2 model."""
+    from crisperwhisper.converter import ensure_ct2_model
+
+    converted = ensure_ct2_model(
+        str(source),
+        quantization=WHISPER_QUANTIZATION,
+        cache_dir=target.parent / "ct2",
+    )
+    converted.rename(target)
+
+
+def whisper_model_spec(size: str) -> ModelSpec:
+    return ModelSpec(
+        name=f"crisperwhisper-{size}",
+        description=f"speech-to-text model (CrisperWhisper 2.0 {size})",
+        repo=f"nyralabs/CrisperWhisper2.0_{size}",
+        patterns=("*.json", "*.txt", "model.safetensors"),
+        required=("model.bin", "config.json", "tokenizer.json"),
+        convert=convert_whisper,
+    )
+
+
+PHONEME_FILES = (
+    "config.json",
+    "preprocessor_config.json",
+    "special_tokens_map.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "pytorch_model.bin",  # the repo has no safetensors
+)
+PHONEME_MODEL = ModelSpec(
+    name="wav2vec2-phonemes",
+    description="phoneme recognizer (wav2vec2-lv-60-espeak-cv-ft)",
+    repo="facebook/wav2vec2-lv-60-espeak-cv-ft",
+    patterns=PHONEME_FILES,
+    required=PHONEME_FILES,
+)
 
 
 @dataclass(frozen=True)
@@ -151,28 +198,6 @@ class Fluency:
     pauses: list[Pause]
 
 
-# Models are cached so a long-running process loads them once.
-@functools.cache
-def whisper_model(size: str) -> "CrisperWhisperModel":
-    from crisperwhisper import CrisperWhisperModel
-
-    return CrisperWhisperModel(
-        size,
-        backend="ct2",
-        device="cpu",
-        compute_type="int8",
-    )
-
-
-@functools.cache
-def phoneme_model() -> tuple["ProcessorMixin", "PreTrainedModel"]:
-    from transformers import AutoModelForCTC, AutoProcessor
-
-    processor = AutoProcessor.from_pretrained(PHONEME_MODEL)
-    model = AutoModelForCTC.from_pretrained(PHONEME_MODEL).eval()
-    return processor, model
-
-
 @functools.cache
 def espeak(voice: str) -> "EspeakBackend":
     from phonemizer.backend import EspeakBackend
@@ -181,11 +206,11 @@ def espeak(voice: str) -> "EspeakBackend":
 
 
 def transcribe(
+    model: "CrisperWhisperModel",
     audio: np.ndarray,
-    size: str,
     language: str,
 ) -> tuple[list[Word], str, str]:
-    verbatim, intended = whisper_model(size).transcribe_dual(
+    verbatim, intended = model.transcribe_dual(
         audio,
         sr=SR,
         language=language,
@@ -200,11 +225,14 @@ def transcribe(
     return words, verbatim.text.strip(), intended.text.strip()
 
 
-def recognize_phones(audio: np.ndarray) -> list[tuple[str, float]]:
+def recognize_phones(
+    recognizer: "PhonemeRecognizer",
+    audio: np.ndarray,
+) -> list[tuple[str, float]]:
     """Greedy CTC decode → (phone, time in seconds) for every phone heard."""
     import torch
 
-    processor, model = phoneme_model()
+    processor, model = recognizer
     tokenizer = processor.tokenizer
     special = set(tokenizer.all_special_ids)
 
@@ -216,7 +244,8 @@ def recognize_phones(audio: np.ndarray) -> list[tuple[str, float]]:
             break
         inputs = processor(piece, sampling_rate=SR, return_tensors="pt")
         with torch.inference_mode():
-            ids = model(inputs.input_values).logits[0].argmax(-1).tolist()
+            values = inputs.input_values.to(model.device)
+            ids = model(values).logits[0].argmax(-1).tolist()
         frame = len(piece) / SR / len(ids)
         prev = None
         for i, token_id in enumerate(ids):
@@ -382,23 +411,36 @@ def recurring(issues: list[Issue]) -> dict[str, list[str]]:
 class Analyzer:
     """Thread-safe front for the analysis models.
 
-    They load on first use, or on `load`.
+    They load from `store` on first use, or on `load`.
     """
 
-    def __init__(self, model_size: str = "medium") -> None:
+    def __init__(
+        self,
+        store: ModelStore,
+        model_size: str = "medium",
+        device: str = "cpu",
+    ) -> None:
         if model_size not in MODEL_SIZES:
             raise ValueError(
                 f"unknown model size {model_size!r}; "
                 f"use one of: {', '.join(MODEL_SIZES)}",
             )
+        self.store = store
         self.model_size = model_size
+        self.device = device
         self._lock = threading.Lock()
+        self._whisper_model: CrisperWhisperModel | None = None
+        self._phoneme_model: PhonemeRecognizer | None = None
+
+    def models(self) -> list[ModelSpec]:
+        return [whisper_model_spec(self.model_size), PHONEME_MODEL]
 
     def load(self) -> None:
-        whisper_model(self.model_size)
-        phoneme_model()
-        for language in LANGUAGES.values():
-            espeak(language.espeak)
+        with self._lock:
+            self._whisper()
+            self._phonemes()
+            for language in LANGUAGES.values():
+                espeak(language.espeak)
 
     def analyze(
         self,
@@ -432,8 +474,8 @@ class Analyzer:
         duration = len(audio) / SR
         started = time.monotonic()
         words, verbatim, intended = transcribe(
+            self._whisper(),
             audio,
-            self.model_size,
             lang.whisper,
         )
         log.info(
@@ -447,7 +489,7 @@ class Analyzer:
             started = time.monotonic()
             issues = []
             if words:
-                assign_phones(words, recognize_phones(audio))
+                assign_phones(words, recognize_phones(self._phonemes(), audio))
                 issues = find_issues(words, lang)
             log.info(
                 "checked pronunciation in %.1fs",
@@ -462,3 +504,28 @@ class Analyzer:
             intended,
             issues,
         )
+
+    # Loaders: call with the lock held.
+
+    def _whisper(self) -> "CrisperWhisperModel":
+        if self._whisper_model is None:
+            path = self.store.require(whisper_model_spec(self.model_size))
+            from crisperwhisper import CrisperWhisperModel
+
+            self._whisper_model = CrisperWhisperModel(
+                str(path),
+                backend="ct2",
+                device=self.device,
+                compute_type=COMPUTE_TYPES[self.device],
+            )
+        return self._whisper_model
+
+    def _phonemes(self) -> "PhonemeRecognizer":
+        if self._phoneme_model is None:
+            path = self.store.require(PHONEME_MODEL)
+            from transformers import AutoModelForCTC, AutoProcessor
+
+            processor = AutoProcessor.from_pretrained(path)
+            model = AutoModelForCTC.from_pretrained(path)
+            self._phoneme_model = processor, model.to(self.device).eval()
+        return self._phoneme_model

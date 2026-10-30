@@ -1,9 +1,11 @@
 """gRPC server: VoiceService, plus the standard health and reflection
 services."""
 
+import contextlib
 import logging
 import signal
 import threading
+from collections.abc import Iterator
 from concurrent import futures
 
 import grpc
@@ -13,7 +15,7 @@ from grpc_reflection.v1alpha import reflection
 from voice.v1 import voice_pb2, voice_pb2_grpc
 
 from . import analysis, audio, tts
-from .errors import InvalidInput
+from .errors import InvalidInput, ModelMissing
 
 log = logging.getLogger(__name__)
 
@@ -52,14 +54,12 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
         request: voice_pb2.SynthesizeRequest,
         context: grpc.ServicerContext,
     ) -> voice_pb2.SynthesizeResponse:
-        try:
+        with report_errors(context):
             speech = self.synthesizer.synthesize(
                 request.text,
                 request.voice or tts.DEFAULT_VOICE,
                 request.speed or 1.0,
             )
-        except InvalidInput as e:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
         return voice_pb2.SynthesizeResponse(
             audio=audio.encode_wav(speech.audio, speech.sample_rate),
             sample_rate=speech.sample_rate,
@@ -77,19 +77,33 @@ class VoiceServicer(voice_pb2_grpc.VoiceServiceServicer):
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "pause_min_seconds can't be negative",
             )
-        try:
+        with report_errors(context):
             samples = audio.decode(request.audio)
             result = self.analyzer.analyze(
                 samples,
                 request.language or "en",
                 pronunciation=not request.skip_pronunciation,
             )
-        except InvalidInput as e:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
         return analysis_to_proto(
             result,
             request.pause_min_seconds or DEFAULT_PAUSE,
         )
+
+
+@contextlib.contextmanager
+def report_errors(
+    context: grpc.ServicerContext,
+) -> Iterator[None]:
+    """Report bad input and models that aren't installed to the client.
+
+    Anything else that escapes is a server failure (UNKNOWN).
+    """
+    try:
+        yield
+    except InvalidInput as e:
+        context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
+    except ModelMissing as e:
+        context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(e))
 
 
 def analysis_to_proto(
@@ -188,13 +202,13 @@ def set_health(health_servicer: health.HealthServicer, status: int) -> None:
 
 
 def serve(
+    synthesizer: tts.Synthesizer,
+    analyzer: analysis.Analyzer,
     address: str,
     workers: int,
-    asr_model: str,
     max_message_mb: int,
     preload: bool,
 ) -> None:
-    synthesizer, analyzer = tts.Synthesizer(), analysis.Analyzer(asr_model)
     server, health_servicer, port = build_server(
         VoiceServicer(synthesizer, analyzer),
         address,
@@ -204,14 +218,26 @@ def serve(
     set_health(health_servicer, health_pb2.HealthCheckResponse.NOT_SERVING)
     server.start()
     log.info(
-        "listening on port %d (speech-to-text: CrisperWhisper %s)",
+        "listening on port %d (speech-to-text: CrisperWhisper %s, on %s)",
         port,
-        asr_model,
+        analyzer.model_size,
+        analyzer.device,
     )
+    for engine in (synthesizer, analyzer):
+        for spec in engine.store.missing(engine.models()):
+            log.warning(
+                "%s isn't installed in %s; requests that need it will fail "
+                "until it is (`python -m voice_service download`)",
+                spec.name,
+                engine.store.root,
+            )
     if preload:
         log.info("loading models…")
-        synthesizer.load()
-        analyzer.load()
+        for engine in (synthesizer, analyzer):
+            try:
+                engine.load()
+            except ModelMissing as e:
+                log.error("can't preload: %s", e)
         log.info("models loaded")
     set_health(health_servicer, health_pb2.HealthCheckResponse.SERVING)
 

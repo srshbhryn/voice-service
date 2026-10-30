@@ -2,14 +2,18 @@ PYTHON ?= .venv/bin/python
 IMAGE ?= voice-service
 PROTOS := $(shell find proto -name '*.proto')
 
-.PHONY: proto run test lint format dist docker docker-test
+.PHONY: proto run download test lint format dist docker docker-test
 
 # Stubs go to src/voice/ (gitignored), importable as voice.v1.voice_pb2.
 proto:
 	$(PYTHON) -m grpc_tools.protoc -Iproto --python_out=src --pyi_out=src --grpc_python_out=src $(PROTOS)
 
 run: proto
-	PYTHONPATH=src $(PYTHON) -m voice_service
+	PYTHONPATH=src $(PYTHON) -m voice_service serve
+
+# Install the models (into VOICE_MODELS_DIR, default ~/.cache/voice-service).
+download:
+	PYTHONPATH=src $(PYTHON) -m voice_service download
 
 test: proto
 	$(PYTHON) -m pytest

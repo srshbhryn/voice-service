@@ -6,8 +6,13 @@ import pytest
 import soundfile as sf
 from grpc_health.v1 import health_pb2
 
-from test_server import FakeAnalyzer, FakeSynthesizer, wav
-from voice_client import InvalidInputError, ServiceUnavailableError, VoiceClient
+from test_server import NO_MODELS, FakeAnalyzer, FakeSynthesizer, wav
+from voice_client import (
+    InvalidInputError,
+    ModelsUnavailableError,
+    ServiceUnavailableError,
+    VoiceClient,
+)
 from voice_service import tts
 from voice_service.server import VoiceServicer, build_server, set_health
 
@@ -15,7 +20,7 @@ from voice_service.server import VoiceServicer, build_server, set_health
 @pytest.fixture(scope="module")
 def server():
     server, health_servicer, port = build_server(
-        VoiceServicer(FakeSynthesizer(), FakeAnalyzer()),
+        VoiceServicer(FakeSynthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
         "localhost:0",
     )
     server.start()
@@ -100,3 +105,19 @@ def test_unreachable_server():
         assert not client.is_ready(timeout=1)
         with pytest.raises(ServiceUnavailableError):
             client.list_voices(timeout=1)
+
+
+def test_missing_models():
+    server, _, port = build_server(
+        VoiceServicer(tts.Synthesizer(NO_MODELS), FakeAnalyzer(NO_MODELS)),
+        "localhost:0",
+    )
+    server.start()
+    try:
+        with (
+            VoiceClient(f"localhost:{port}") as client,
+            pytest.raises(ModelsUnavailableError),
+        ):
+            client.synthesize("Hello")
+    finally:
+        server.stop(grace=None)

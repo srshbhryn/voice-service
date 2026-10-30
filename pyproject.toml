@@ -11,7 +11,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voice-client"
-version = "0.1.0"
+version = "0.2.0"
 description = "Python client for voice-service: text-to-speech and analysis of recorded speech, over gRPC"
 readme = "README.md"
 requires-python = ">=3.10"

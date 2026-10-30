@@ -6,6 +6,10 @@ package voice.v1;
 //
 // The service never touches a microphone or speakers: clients record and play
 // audio themselves and send or receive it as encoded files.
+//
+// Errors: INVALID_ARGUMENT for bad input, with a message saying why;
+// FAILED_PRECONDITION when a model the call needs isn't installed on the
+// server (an operator has to install it).
 service VoiceService {
   // Turn text into speech.
   rpc Synthesize(SynthesizeRequest) returns (SynthesizeResponse);

@@ -19,7 +19,12 @@ proto/voice/v1/voice.proto.
 """
 
 from .client import VoiceClient
-from .errors import InvalidInputError, ServiceUnavailableError, VoiceError
+from .errors import (
+    InvalidInputError,
+    ModelsUnavailableError,
+    ServiceUnavailableError,
+    VoiceError,
+)
 from .types import (
     Analysis,
     Fluency,
@@ -38,6 +43,7 @@ __all__ = [
     "VoiceError",
     "InvalidInputError",
     "ServiceUnavailableError",
+    "ModelsUnavailableError",
     "Speech",
     "Voice",
     "Voices",

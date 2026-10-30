@@ -1,6 +1,5 @@
 """Text-to-speech with Kokoro-82M."""
 
-import functools
 import threading
 import warnings
 from dataclasses import dataclass
@@ -9,9 +8,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .errors import InvalidInput
+from .models import ModelSpec, ModelStore
 
 if TYPE_CHECKING:
-    from kokoro import KPipeline
+    from kokoro import KModel, KPipeline
 
 SAMPLE_RATE = 24000
 MAX_TEXT = 5000  # characters per request
@@ -40,6 +40,17 @@ VOICES = {
 }
 DEFAULT_VOICE = "af_heart"
 
+REPO = "hexgrad/Kokoro-82M"
+WEIGHTS = "kokoro-v1_0.pth"
+FILES = ("config.json", WEIGHTS, *(f"voices/{name}.pt" for name in VOICES))
+MODEL = ModelSpec(
+    name="kokoro-82m",
+    description="text-to-speech model (Kokoro-82M)",
+    repo=REPO,
+    patterns=FILES,
+    required=FILES,
+)
+
 
 @dataclass
 class Speech:
@@ -52,22 +63,26 @@ class Speech:
         return len(self.audio) / self.sample_rate
 
 
-@functools.cache
-def pipeline(lang_code: str) -> "KPipeline":
-    from kokoro import KPipeline
-
-    return KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M")
-
-
 class Synthesizer:
-    """Thread-safe front for Kokoro; pipelines load on first use (or `load`)."""
+    """Thread-safe front for Kokoro.
 
-    def __init__(self) -> None:
+    The model loads from `store` on first use, or on `load`.
+    """
+
+    def __init__(self, store: ModelStore, device: str = "cpu") -> None:
+        self.store = store
+        self.device = device
         self._lock = threading.Lock()
+        self._pipelines: dict[str, KPipeline] = {}
+        self._kokoro: KModel | None = None
+
+    def models(self) -> list[ModelSpec]:
+        return [MODEL]
 
     def load(self) -> None:
-        for lang_code in sorted({name[0] for name in VOICES}):
-            pipeline(lang_code)
+        with self._lock:
+            for lang_code in sorted({name[0] for name in VOICES}):
+                self._pipeline(lang_code)
 
     def synthesize(
         self,
@@ -94,7 +109,8 @@ class Synthesizer:
     def _generate(self, text: str, voice: str, speed: float) -> Speech:
         warnings.filterwarnings("ignore")
         chunks, ipa = [], []
-        results = pipeline(voice[0])(text, voice=voice, speed=speed)
+        pack = self.store.path(MODEL) / "voices" / f"{voice}.pt"
+        results = self._pipeline(voice[0])(text, voice=str(pack), speed=speed)
         for _graphemes, phonemes, audio in results:
             ipa.append(phonemes)
             if audio is not None:
@@ -102,3 +118,31 @@ class Synthesizer:
         if not chunks:
             raise RuntimeError("Kokoro produced no audio")
         return Speech(np.concatenate(chunks), SAMPLE_RATE, ipa)
+
+    # Loaders: call with the lock held.
+
+    def _pipeline(self, lang_code: str) -> "KPipeline":
+        """The text-to-phoneme pipeline for one accent, sharing the model."""
+        if lang_code not in self._pipelines:
+            model = self._model()
+            from kokoro import KPipeline
+
+            self._pipelines[lang_code] = KPipeline(
+                lang_code=lang_code,
+                repo_id=REPO,
+                model=model,
+            )
+        return self._pipelines[lang_code]
+
+    def _model(self) -> "KModel":
+        if self._kokoro is None:
+            path = self.store.require(MODEL)
+            from kokoro import KModel
+
+            model = KModel(
+                repo_id=REPO,
+                config=str(path / "config.json"),
+                model=str(path / WEIGHTS),
+            )
+            self._kokoro = model.to(self.device).eval()
+        return self._kokoro

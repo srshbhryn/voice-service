@@ -25,8 +25,9 @@ The server also serves the standard `grpc.health.v1.Health` service
 (`SERVING` once it is ready) and server reflection, so `grpcurl` works
 without the `.proto` file.
 
-Bad input is `INVALID_ARGUMENT` with a readable message. Unset fields
-(empty string, 0) mean "use the default", as documented in the proto.
+Bad input is `INVALID_ARGUMENT` with a readable message; a model the call
+needs that isn't installed is `FAILED_PRECONDITION`. Unset fields (empty
+string, 0) mean "use the default", as documented in the proto.
 
 ### Evolving the API
 
@@ -37,9 +38,10 @@ Bad input is `INVALID_ARGUMENT` with a readable message. Unset fields
 
 ## Models
 
-All local, CPU, loaded lazily on first use (or at startup with
-`--preload`), cached for the life of the process, and each engine is guarded
-by a lock, since the models aren't known to be thread-safe.
+All local, loaded lazily on first use (or at startup with `--preload`),
+cached for the life of the process, and each engine is guarded by a lock,
+since the models aren't known to be thread-safe. They run on the GPU or CPU
+(`--device auto|cpu|cuda`; `auto` uses the GPU when torch sees one).
 
 - Text-to-speech: Kokoro-82M (English voices, US and UK).
 - Speech-to-text: CrisperWhisper 2.0 (verbatim + intended transcripts, word
@@ -48,22 +50,34 @@ by a lock, since the models aren't known to be thread-safe.
   (`facebook/wav2vec2-lv-60-espeak-cv-ft`).
 - Dictionary pronunciations: espeak-ng (system package) via `phonemizer`.
 
-Models download to `HF_HOME` (default `~/.cache/huggingface`), and
-CrisperWhisper converts its model once into `CRISPERWHISPER_CACHE` (default
-`~/.cache/crisperwhisper`); in Docker both live under `/models`. Phoneme results are approximate: a single flagged word is a hint,
-recurring differences are the signal. Stress is not measured.
+**The service never downloads models.** `python -m voice_service download`
+installs them, each as a plain directory under the models directory
+(`VOICE_MODELS_DIR`, default `~/.cache/voice-service`; `/models` in Docker):
+`kokoro-82m/`, `crisperwhisper-<size>/` (converted to CTranslate2 int8 at
+download time; the GPU computes in float16 on top of it), and
+`wav2vec2-phonemes/`. Each engine declares its `models.ModelSpec`s and loads
+only through `ModelStore.require`, which raises `errors.ModelMissing` for a
+model that isn't installed. Commands that run models set `HF_HUB_OFFLINE=1`
+so the libraries underneath can't download either.
+
+Phoneme results are approximate: a single flagged word is a hint, recurring
+differences are the signal. Stress is not measured.
 
 ## Layout
 
 ```
 proto/voice/v1/voice.proto   # the API
 src/voice_service/
-  __main__.py   # `python -m voice_service`: flags / VOICE_* env vars
+  __main__.py   # `python -m voice_service <command>`, see cli.py
+  cli.py        # commands (serve, download), flags / VOICE_* env vars
   server.py     # gRPC servicer, proto conversion, server setup
+  models.py     # model specs, the models directory, device choice
+  download.py   # installs models into the models directory
   tts.py        # Kokoro synthesis, voice list
   analysis.py   # transcription, fluency, pronunciation; per-language settings
   audio.py      # decode uploaded files, encode WAV
-  errors.py     # InvalidInput: bad requests vs. server failures
+  errors.py     # InvalidInput, ModelMissing: bad requests and setups vs.
+                # server failures
   client.py     # reference CLI client (also the Docker healthcheck)
 src/voice_client/  # client library for other projects (the `voice-client` distribution)
 src/voice/      # generated stubs (gitignored), from `make proto`
@@ -77,7 +91,7 @@ module that touches protobuf.
 Raise `errors.InvalidInput` for a bad request (the servicer turns it into
 `INVALID_ARGUMENT` with its message), never a bare `ValueError`: anything else
 that escapes is a server failure and must not be reported as the client's
-fault.
+fault. `errors.ModelMissing` becomes `FAILED_PRECONDITION`.
 
 ## Running
 
@@ -85,17 +99,21 @@ Python 3.12 (Kokoro doesn't support 3.13 yet) and `espeak-ng` installed.
 
 ```
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-make proto   # generate stubs into src/voice/ (again after any .proto change)
-make run     # serve on [::]:50051
+make proto     # generate stubs into src/voice/ (again after any .proto change)
+make download  # install the models (once; skips those already installed)
+make run       # serve on [::]:50051
 make test
 make lint    # ruff check, ruff format --check, mypy
 make format  # ruff check --fix, ruff format
 ```
 
-Configuration (flag / env var / default): `--address` `VOICE_ADDRESS`
-`[::]:50051`; `--workers` `VOICE_WORKERS` 4; `--asr-model` `VOICE_ASR_MODEL`
-medium; `--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64; `--preload`
-`VOICE_PRELOAD=1`; `--log-level` `VOICE_LOG_LEVEL` INFO.
+Commands: `serve` (gRPC) and `download` (`--force` to reinstall,
+`--asr-model small medium …` for several sizes). Configuration (flag / env
+var / default): `--models-dir` `VOICE_MODELS_DIR` `~/.cache/voice-service`;
+`--device` `VOICE_DEVICE` auto; `--asr-model` `VOICE_ASR_MODEL` medium;
+`--log-level` `VOICE_LOG_LEVEL` INFO; for `serve` also `--address`
+`VOICE_ADDRESS` `[::]:50051`; `--workers` `VOICE_WORKERS` 4;
+`--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64; `--preload` `VOICE_PRELOAD=1`.
 
 Client, against a running server (`VOICE_SERVER`, default `localhost:50051`):
 
@@ -165,7 +183,7 @@ non-root user and has a healthcheck based on the gRPC health service.
   docstrings by hand.
 - Log with `logging`, never `print`, in server code.
 - Tests must not download models: fake engines by overriding `_generate` /
-  `_run`, as `tests/test_server.py` does.
+  `_run`, as `tests/test_server.py` does, and fake `download.fetch`.
 - Don't commit generated code (`src/voice/`) or model files.
 - Small, meaningful commits: each does one thing, can be described by a
   short imperative subject line, and leaves the project working (tests and

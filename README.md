@@ -1,6 +1,6 @@
 # voice-service
 
-A gRPC service for speech, running locally on CPU:
+A gRPC service for speech, running locally on CPU or GPU:
 
 - **Text-to-speech**: text in, a WAV recording out (Kokoro, English US/UK voices).
 - **Speech analysis**: a recording in; a verbatim and cleaned-up transcript,
@@ -25,7 +25,8 @@ field.
 | `ListVoices` | | the voices `Synthesize` accepts, and the default |
 
 Unset fields (empty string, 0) mean "use the default". Bad input fails with
-`INVALID_ARGUMENT` and a readable message. The server also serves the
+`INVALID_ARGUMENT` and a readable message; a call that needs a model the
+server doesn't have installed fails with `FAILED_PRECONDITION`. The server also serves the
 standard gRPC health service (`SERVING` once ready) and reflection.
 
 Pronunciation results are approximate: a single flagged word is a hint,
@@ -37,12 +38,13 @@ differences that recur across words are the signal. Stress is not measured.
 
 ```bash
 make docker
-docker run --rm -p 50051:50051 -v voice-models:/models -e VOICE_PRELOAD=1 voice-service
+docker run --rm -v voice-models:/models voice-service python -m voice_service download
+docker run --rm -p 50051:50051 -v voice-models:/models:ro -e VOICE_PRELOAD=1 voice-service
 ```
 
-The first start downloads the models (a few GB) into the `voice-models`
-volume, which can take several minutes; with `VOICE_PRELOAD=1` the server
-reports ready only once they are loaded. Later starts reuse the volume.
+The server never downloads models: the first command installs them (about
+2.3 GB) into the `voice-models` volume, and the server only reads it. With
+`VOICE_PRELOAD=1` the server reports ready once the models are loaded.
 
 ### Locally
 
@@ -50,30 +52,59 @@ Needs Python 3.12 and `espeak-ng` (`sudo apt install espeak-ng`).
 
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-make proto   # generate the gRPC stubs into src/voice/
-make run     # serve on [::]:50051
+make proto      # generate the gRPC stubs into src/voice/
+make download   # install the models into ~/.cache/voice-service
+make run        # serve on [::]:50051
 ```
 
 For a smaller, faster speech-to-text model and to load everything up front:
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m voice_service --asr-model small --preload
+PYTHONPATH=src .venv/bin/python -m voice_service download --asr-model small
+PYTHONPATH=src .venv/bin/python -m voice_service serve --asr-model small --preload
 ```
 
-Models download on first use to `HF_HOME` (default `~/.cache/huggingface`),
-and the speech-to-text model is converted once into `CRISPERWHISPER_CACHE`
-(default `~/.cache/crisperwhisper`).
+### Models
+
+The server loads models only from the models directory (`--models-dir`,
+`VOICE_MODELS_DIR`) and never downloads them; a request that needs a model
+that isn't installed fails with `FAILED_PRECONDITION`, and the server logs
+the missing ones at startup. Install them with `download`:
+
+```bash
+python -m voice_service download                      # what's missing
+python -m voice_service download --force              # everything, again
+python -m voice_service download --asr-model small turbo
+```
+
+Each model is a directory in the models directory: `kokoro-82m`,
+`crisperwhisper-<size>` (converted for CTranslate2 once, at download time)
+and `wav2vec2-phonemes`. A download that is interrupted leaves no partial
+model behind.
+
+### GPU
+
+`--device auto` (the default) runs the models on the GPU when torch sees
+one, and on the CPU otherwise; `--device cuda` refuses to start without a
+GPU, `--device cpu` never uses one. A local GPU install needs a CUDA build of
+torch (`requirements.txt` installs the CPU build):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu126
+```
 
 ### Settings
 
 | Flag | Env var | Default |
 |---|---|---|
-| `--address` | `VOICE_ADDRESS` | `[::]:50051` |
-| `--workers` | `VOICE_WORKERS` | `4` |
+| `--models-dir` | `VOICE_MODELS_DIR` | `~/.cache/voice-service` (`/models` in Docker) |
+| `--device` (`auto`, `cpu`, `cuda`) | `VOICE_DEVICE` | `auto` |
 | `--asr-model` (`small`, `medium`, `turbo`, `large`) | `VOICE_ASR_MODEL` | `medium` |
-| `--max-message-mb` | `VOICE_MAX_MESSAGE_MB` | `64` |
-| `--preload` | `VOICE_PRELOAD=1` | off |
 | `--log-level` | `VOICE_LOG_LEVEL` | `INFO` |
+| `--address` (`serve`) | `VOICE_ADDRESS` | `[::]:50051` |
+| `--workers` (`serve`) | `VOICE_WORKERS` | `4` |
+| `--max-message-mb` (`serve`) | `VOICE_MAX_MESSAGE_MB` | `64` |
+| `--preload` (`serve`) | `VOICE_PRELOAD=1` | off |
 
 With Docker, pass them as env vars: `docker run -e VOICE_ASR_MODEL=small …`.
 
@@ -132,7 +163,8 @@ with VoiceClient("localhost:50051") as voice:
 
 One client is thread-safe and should be reused. Failed calls raise
 `voice_client.VoiceError`: `InvalidInputError` for bad input (the message
-says why), `ServiceUnavailableError` when the server can't be reached.
+says why), `ServiceUnavailableError` when the server can't be reached,
+`ModelsUnavailableError` when the server doesn't have a model installed.
 
 If the server didn't preload the models, the first `synthesize` or `analyze`
 call is slow while they load; the default timeouts allow for that.
