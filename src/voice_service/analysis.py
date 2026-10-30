@@ -15,11 +15,17 @@ import time
 import warnings
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .audio import ANALYSIS_RATE as SR
 from .errors import InvalidInput
+
+if TYPE_CHECKING:
+    from crisperwhisper import CrisperWhisperModel
+    from phonemizer.backend import EspeakBackend
+    from transformers import PreTrainedModel, ProcessorMixin
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +153,7 @@ class Fluency:
 
 # Models are cached so a long-running process loads them once.
 @functools.cache
-def whisper_model(size: str):
+def whisper_model(size: str) -> "CrisperWhisperModel":
     from crisperwhisper import CrisperWhisperModel
 
     return CrisperWhisperModel(
@@ -159,7 +165,7 @@ def whisper_model(size: str):
 
 
 @functools.cache
-def phoneme_model():
+def phoneme_model() -> tuple["ProcessorMixin", "PreTrainedModel"]:
     from transformers import AutoModelForCTC, AutoProcessor
 
     processor = AutoProcessor.from_pretrained(PHONEME_MODEL)
@@ -168,7 +174,7 @@ def phoneme_model():
 
 
 @functools.cache
-def espeak(voice: str):
+def espeak(voice: str) -> "EspeakBackend":
     from phonemizer.backend import EspeakBackend
 
     return EspeakBackend(voice, with_stress=True)
@@ -185,10 +191,11 @@ def transcribe(
         language=language,
         word_timestamps=True,
     )
+    # Returned words always have times; the check is for the type checker.
     words = [
         Word(w.word.strip(), w.start, w.end)
         for w in verbatim.words or []
-        if w.word.strip()
+        if w.word.strip() and w.start is not None and w.end is not None
     ]
     return words, verbatim.text.strip(), intended.text.strip()
 
