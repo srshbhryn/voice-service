@@ -19,6 +19,7 @@ from pathlib import Path
 
 import grpc
 from google.protobuf import json_format
+from google.protobuf.message import Message
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from voice.v1 import voice_pb2, voice_pb2_grpc
@@ -28,7 +29,7 @@ MAX_MESSAGE = 64 * 1024 * 1024
 ANALYZE_TIMEOUT = 600
 
 
-def to_json(message) -> str:
+def to_json(message: Message) -> str:
     return json.dumps(
         json_format.MessageToDict(message, preserving_proto_field_name=True),
         ensure_ascii=False,
