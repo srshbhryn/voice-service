@@ -1,0 +1,48 @@
+# The gRPC server and the model downloader, sharing a models volume.
+#
+#   docker compose up                          # install what's missing, serve
+#   docker compose run --rm download --force   # reinstall the models
+#   VOICE_ASR_MODEL=small docker compose up    # another speech-to-text size
+#
+# On a GPU (needs the NVIDIA Container Toolkit):
+#
+#   docker compose -f compose.yaml -f compose.gpu.yaml up
+
+x-image: &image
+  image: voice-service:cpu
+  build:
+    context: .
+    args:
+      VARIANT: cpu
+
+services:
+  # Installs the models that are missing, then exits.
+  download:
+    <<: *image
+    # An entrypoint, so `docker compose run download --force` adds options.
+    entrypoint: ["python", "-m", "voice_service", "download"]
+    command: []
+    environment:
+      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-medium}
+    volumes:
+      - models:/models
+
+  server:
+    <<: *image
+    depends_on:
+      download:
+        condition: service_completed_successfully
+    ports:
+      - "50051:50051"
+    environment:
+      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-medium}
+      VOICE_PRELOAD: "1"
+    volumes:
+      # Read-only: the server never downloads anything.
+      - models:/models:ro
+    restart: unless-stopped
+
+volumes:
+  # A named volume. For a directory on the host instead, use `./models:/models`
+  # in both services, after `mkdir models` (the containers run as uid 1000).
+  models:

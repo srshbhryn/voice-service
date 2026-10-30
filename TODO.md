@@ -11,6 +11,6 @@ If that becomes a problem, there are two fixes:
 
 - Raise `--workers` above the number of slow requests you expect to have in
   flight at once.
-- Set `maximum_concurrent_rpcs` on `grpc.server` (in `server.py`) so clients
+- Set `maximum_concurrent_rpcs` on `grpc.server` (in `grpc_server.py`) so clients
   get an immediate `RESOURCE_EXHAUSTED` error instead of piling up in the
   queue.

@@ -2,7 +2,8 @@ PYTHON ?= .venv/bin/python
 IMAGE ?= voice-service
 PROTOS := $(shell find proto -name '*.proto')
 
-.PHONY: proto run download test lint format dist docker docker-test
+.PHONY: proto run download test lint format dist docker docker-cpu docker-gpu \
+	docker-gpu-baked docker-test
 
 # Stubs go to src/voice/ (gitignored), importable as voice.v1.voice_pb2.
 proto:
@@ -37,8 +38,18 @@ dist:
 	rm -rf dist build
 	$(PYTHON) -m build
 
-docker:
-	docker build -t $(IMAGE) .
+# Images (see the Dockerfile): CPU only; GPU with CPU fallback; GPU only with
+# the models inside.
+docker: docker-cpu
+
+docker-cpu:
+	docker build -t $(IMAGE):cpu .
+
+docker-gpu:
+	docker build --build-arg VARIANT=gpu -t $(IMAGE):gpu .
+
+docker-gpu-baked:
+	docker build --build-arg VARIANT=gpu --target baked -t $(IMAGE):gpu-baked .
 
 docker-test:
 	docker build --target test -t $(IMAGE):test .

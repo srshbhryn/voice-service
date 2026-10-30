@@ -6,3 +6,5 @@ src/voice/
 build/
 dist/
 *.egg-info/
+# Models, if installed into the repo (e.g. a compose bind mount)
+models/

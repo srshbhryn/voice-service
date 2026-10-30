@@ -84,6 +84,7 @@ src/voice_service/
 src/voice_client/  # client library for other projects (the `voice-client` distribution)
 src/voice/      # generated stubs (gitignored), from `make proto`
 tests/          # pytest; models are faked, nothing is downloaded
+Dockerfile, compose.yaml, compose.gpu.yaml  # images and a demo deployment
 ```
 
 Three layers:
@@ -155,14 +156,26 @@ Bump `version` in `pyproject.toml` when the client or the proto changes.
 ### Docker
 
 ```
-make docker          # image `voice-service` (runtime target)
-make docker-test     # build the test target and run pytest in it
-docker run --rm -p 50051:50051 -v voice-models:/models -e VOICE_PRELOAD=1 voice-service
+make docker-cpu        # voice-service:cpu        (also `make docker`)
+make docker-gpu        # voice-service:gpu        GPU, CPU fallback
+make docker-gpu-baked  # voice-service:gpu-baked  GPU only, models inside
+make docker-test       # build the test target and run pytest in it
+docker compose up      # download the models into a volume, then serve
 ```
 
-The `voice-models` volume keeps downloaded models between runs; without it
-every new container downloads them again (a few GB). The image runs as a
-non-root user and has a healthcheck based on the gRPC health service.
+One Dockerfile: `ARG VARIANT=cpu|gpu` picks the PyTorch build (GPU: the
+CUDA 12 index, since CTranslate2 is built for CUDA 12; PyPI's default torch
+is CUDA 13) and the default `VOICE_DEVICE`. Targets: `runtime` (default,
+models from a volume on `/models`), `baked` (runs `download` at build time;
+`ASR_MODEL` and `DEVICE` build args), `test`. Every image runs `serve` by
+default and `runpod` when told to, so gRPC and RunPod share images. Don't
+declare `VOLUME /models`: build steps after it would lose their writes to it,
+which breaks `baked`.
+
+`compose.yaml` runs `download` (one-shot) and then `server`, which mounts the
+models volume read-only; `compose.gpu.yaml` overrides both to the GPU image
+and gives the server the GPU. The images run as uid 1000 (non-root) and have
+a healthcheck based on the gRPC health service.
 
 ## Extending
 

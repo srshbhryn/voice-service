@@ -6,3 +6,4 @@ src/voice
 build
 dist
 **/*.egg-info
+models

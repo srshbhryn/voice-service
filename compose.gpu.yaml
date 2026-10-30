@@ -1,0 +1,26 @@
+# The GPU image, with the GPU given to the server:
+#
+#   docker compose -f compose.yaml -f compose.gpu.yaml up
+#
+# Needs the NVIDIA driver and Container Toolkit on the host. Set
+# VOICE_DEVICE=cuda on the server to refuse to fall back to the CPU.
+
+services:
+  download:
+    image: voice-service:gpu
+    build:
+      args:
+        VARIANT: gpu
+
+  server:
+    image: voice-service:gpu
+    build:
+      args:
+        VARIANT: gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

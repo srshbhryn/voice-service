@@ -34,17 +34,48 @@ differences that recur across words are the signal. Stress is not measured.
 
 ## Run the server
 
-### With Docker (easiest)
+### With Docker Compose (easiest)
 
 ```bash
-make docker
-docker run --rm -v voice-models:/models voice-service python -m voice_service download
-docker run --rm -p 50051:50051 -v voice-models:/models:ro -e VOICE_PRELOAD=1 voice-service
+docker compose up
 ```
 
-The server never downloads models: the first command installs them (about
-2.3 GB) into the `voice-models` volume, and the server only reads it. With
-`VOICE_PRELOAD=1` the server reports ready once the models are loaded.
+[compose.yaml](compose.yaml) runs two services that share a `models` volume:
+`download` installs the models that are missing (about 2.3 GB, once) and
+exits, then `server` starts with the volume mounted read-only, since it never
+downloads anything, and reports healthy once the models are loaded.
+
+```bash
+docker compose run --rm download --force         # reinstall the models
+VOICE_ASR_MODEL=small docker compose up          # another speech-to-text size
+docker compose -f compose.yaml -f compose.gpu.yaml up   # on the GPU
+```
+
+### Docker images
+
+One Dockerfile, three images. Each runs the gRPC server by default and the
+RunPod worker with `python -m voice_service runpod`, so gRPC and RunPod need
+no separate images.
+
+| Make target | Image | Runs on | Models |
+|---|---|---|---|
+| `make docker-cpu` (`make docker`) | `voice-service:cpu` | CPU | volume on `/models` |
+| `make docker-gpu` | `voice-service:gpu` | GPU, or CPU without one | volume on `/models` |
+| `make docker-gpu-baked` | `voice-service:gpu-baked` | GPU only | in the image |
+
+```bash
+docker run --rm -v voice-models:/models voice-service:cpu python -m voice_service download
+docker run --rm -p 50051:50051 -v voice-models:/models:ro -e VOICE_PRELOAD=1 voice-service:cpu
+docker run --rm -p 50051:50051 --gpus all -v voice-models:/models:ro voice-service:gpu
+docker run --rm -p 50051:50051 --gpus all voice-service:gpu-baked
+```
+
+The GPU images need the NVIDIA driver and Container Toolkit on the host; they
+use PyTorch for CUDA 12, which the speech-to-text engine (CTranslate2)
+requires. `gpu-baked` contains the models (`--build-arg ASR_MODEL=small` for
+another size) and refuses to start without a GPU; build it with
+`--build-arg DEVICE=auto` to allow the CPU, or from `VARIANT=cpu` (and
+`DEVICE=cpu`) for a CPU image with the models inside.
 
 ### Locally
 
@@ -144,6 +175,17 @@ locally are passed on:
 PYTHONPATH=src .venv/bin/python -m voice_service runpod \
     --test_input '{"input": {"operation": "synthesize", "text": "Hello"}}'
 ```
+
+To deploy, push an image to a registry and create a serverless endpoint
+from it, with `python -m voice_service runpod` as the container start
+command:
+
+- `voice-service:gpu-baked`: models inside the image, so workers start
+  without downloading anything.
+- `voice-service:gpu` with a network volume: set
+  `VOICE_MODELS_DIR=/runpod-volume/models` and install the models into it
+  once, e.g. from a pod with the volume attached
+  (`python -m voice_service download`).
 
 ## Python client: `voice-client`
 
