@@ -88,6 +88,8 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 make proto   # generate stubs into src/voice/ (again after any .proto change)
 make run     # serve on [::]:50051
 make test
+make lint    # ruff check, ruff format --check, mypy
+make format  # ruff check --fix, ruff format
 ```
 
 Configuration (flag / env var / default): `--address` `VOICE_ADDRESS`
@@ -147,6 +149,20 @@ non-root user and has a healthcheck based on the gRPC health service.
 - Keep `voice_client` independent of the server: it may import only grpcio,
   protobuf, grpcio-health-checking and the `voice.v1` stubs, and returns its
   own dataclasses, not protobuf messages. Mirror proto changes in its types.
+- Lines are at most 80 characters; `make lint` must pass. When a call,
+  signature or collection doesn't fit on one line, put each item on its own
+  line with a trailing comma, never aligned continuation lines:
+
+  ```python
+  result = analyzer.analyze(
+      samples,
+      language,
+      pronunciation=True,
+  )
+  ```
+
+  Ruff enforces this (COM812 plus the formatter). Wrap long comments and
+  docstrings by hand.
 - Log with `logging`, never `print`, in server code.
 - Tests must not download models: fake engines by overriding `_generate` /
   `_run`, as `tests/test_server.py` does.

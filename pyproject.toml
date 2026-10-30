@@ -32,3 +32,51 @@ packages = ["voice_client", "voice", "voice.v1"]
 [tool.setuptools.package-data]
 voice_client = ["py.typed"]
 "voice.v1" = ["*.pyi"]
+
+# Development tools (`make lint`, `make format`); they cover the whole repo,
+# not just the packaged client.
+
+[tool.ruff]
+line-length = 80
+target-version = "py310"
+src = ["src", "tests"]
+extend-exclude = ["src/voice"]
+
+[tool.ruff.lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "I",  # isort
+    "B",  # bugbear
+    "UP",  # pyupgrade
+    "COM812",  # trailing comma, so the formatter puts one item per line
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["voice", "voice_client", "voice_service"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["voice_client", "voice_service"]
+exclude = ["^src/voice/"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+# Generated code: checked only as far as the code using it needs.
+[[tool.mypy.overrides]]
+module = ["voice.*"]
+ignore_errors = true
+
+# Untyped third-party libraries.
+[[tool.mypy.overrides]]
+module = [
+    "crisperwhisper.*",
+    "grpc_health.*",  # its typeshed stubs leave out the stubs' methods
+    "kokoro.*",
+    "phonemizer.*",
+    "soundfile",
+    "soxr",
+]
+ignore_missing_imports = true

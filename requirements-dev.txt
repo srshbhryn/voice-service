@@ -1,3 +1,10 @@
 -r requirements.txt
 pytest
 build
+
+# Lint, format and type check: `make lint`, `make format`.
+ruff
+mypy
+types-grpcio
+types-grpcio-reflection
+types-protobuf

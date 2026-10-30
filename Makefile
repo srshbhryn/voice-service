@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 IMAGE ?= voice-service
 PROTOS := $(shell find proto -name '*.proto')
 
-.PHONY: proto run test dist docker docker-test
+.PHONY: proto run test lint format dist docker docker-test
 
 # Stubs go to src/voice/ (gitignored), importable as voice.v1.voice_pb2.
 proto:
@@ -13,6 +13,20 @@ run: proto
 
 test: proto
 	$(PYTHON) -m pytest
+
+# Ruff warns that COM812 may conflict with its formatter; it's on on purpose:
+# trailing commas make the formatter put one item per line.
+lint: proto
+	$(PYTHON) -m ruff check .
+	$(PYTHON) -m ruff format --check .
+	$(PYTHON) -m mypy
+
+# Format first so long lines are split, then add the trailing commas, then
+# format again to put one item per line.
+format:
+	$(PYTHON) -m ruff format .
+	$(PYTHON) -m ruff check --fix .
+	$(PYTHON) -m ruff format .
 
 # The client library's sdist and wheel (voice-client), into dist/.
 dist:

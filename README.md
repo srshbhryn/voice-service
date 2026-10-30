@@ -117,7 +117,9 @@ with VoiceClient("localhost:50051") as voice:
     print("verbatim:", result.verbatim)
     print("wpm:", result.fluency.words_per_minute)
     for issue in result.pronunciation.issues:
-        print(issue.word, issue.expected_ipa, "->", issue.heard, issue.differences)
+        print(
+            issue.word, issue.expected_ipa, "->", issue.heard, issue.differences
+        )
 ```
 
 | Method | Returns |
@@ -168,6 +170,8 @@ grpcurl -plaintext -d '{"text": "Hello"}' localhost:50051 voice.v1.VoiceService/
 
 ```bash
 make test          # tests, locally
+make lint          # ruff (lint and format check) and mypy
+make format        # ruff: fix what it can, reformat
 make docker-test   # tests, in Docker
 ```
 
