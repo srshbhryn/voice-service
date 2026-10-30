@@ -182,7 +182,7 @@ def build_server(
     return server, health_servicer, port
 
 
-def set_health(health_servicer: health.HealthServicer, status) -> None:
+def set_health(health_servicer: health.HealthServicer, status: int) -> None:
     for name in ("", SERVICE_NAME):
         health_servicer.set(name, status)
 
