@@ -1,6 +1,7 @@
 """The gRPC layer end to end, over a real channel, with the models faked out."""
 
 import io
+import logging
 
 import grpc
 import pytest
@@ -117,7 +118,27 @@ def test_analyze_rejects_bad_input(stub, request_):
     assert e.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
 
-def test_engine_failure_is_not_blamed_on_the_client():
+def test_calls_are_logged_with_status(stub, caplog):
+    caplog.set_level(logging.INFO, logger="voice_service.grpc_server")
+    stub.Synthesize(voice_pb2.SynthesizeRequest(text="Hello"))
+    with pytest.raises(grpc.RpcError):
+        stub.Synthesize(voice_pb2.SynthesizeRequest(text="  "))
+    messages = [r.getMessage().split()[:2] for r in caplog.records]
+    assert messages == [
+        ["/voice.v1.VoiceService/Synthesize", "OK"],
+        ["/voice.v1.VoiceService/Synthesize", "INVALID_ARGUMENT"],
+    ]
+    assert all(r.getMessage().split()[3] == "ms" for r in caplog.records)
+
+
+def test_health_checks_are_not_logged_at_info(channel, caplog):
+    caplog.set_level(logging.INFO, logger="voice_service.grpc_server")
+    health_pb2_grpc.HealthStub(channel).Check(health_pb2.HealthCheckRequest())
+    assert not caplog.records
+
+
+def test_engine_failure_is_not_blamed_on_the_client(caplog):
+    caplog.set_level(logging.INFO, logger="voice_service.grpc_server")
     server, _, port = build_server(
         VoiceServicer(
             VoiceService(FakeSynthesizer(NO_MODELS), BrokenAnalyzer(NO_MODELS)),
@@ -134,6 +155,10 @@ def test_engine_failure_is_not_blamed_on_the_client():
                 voice_pb2.AnalyzeRequest(audio=wav(1.0)),
             )
         assert e.value.code() == grpc.StatusCode.UNKNOWN
+        assert any(
+            r.getMessage().startswith("/voice.v1.VoiceService/Analyze UNKNOWN")
+            for r in caplog.records
+        )
     finally:
         server.stop(grace=None)
 

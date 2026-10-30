@@ -5,8 +5,10 @@ import contextlib
 import logging
 import signal
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from concurrent import futures
+from typing import Any
 
 import grpc
 from grpc_health.v1 import health, health_pb2, health_pb2_grpc
@@ -91,6 +93,60 @@ def report_errors(context: grpc.ServicerContext) -> Iterator[None]:
         context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(e))
 
 
+class RequestLogger(grpc.ServerInterceptor):
+    """Logs each unary call: method, status, elapsed time and peer.
+
+    VoiceService calls are logged at INFO; the rest (health checks,
+    reflection) at DEBUG, so a healthcheck doesn't flood the log.
+    """
+
+    def intercept_service(
+        self,
+        continuation: Callable[
+            [grpc.HandlerCallDetails],
+            grpc.RpcMethodHandler | None,
+        ],
+        handler_call_details: grpc.HandlerCallDetails,
+    ) -> grpc.RpcMethodHandler | None:
+        handler = continuation(handler_call_details)
+        if handler is None or handler.unary_unary is None:
+            return handler
+        behavior = handler.unary_unary
+        method = handler_call_details.method
+        level = (
+            logging.INFO
+            if method.startswith(f"/{SERVICE_NAME}/")
+            else logging.DEBUG
+        )
+
+        def logged(request: Any, context: grpc.ServicerContext) -> Any:
+            start = time.perf_counter()
+            ok = False
+            try:
+                response = behavior(request, context)
+                ok = True
+                return response
+            finally:
+                # The code set by abort(); typeshed's stubs leave code() out.
+                code = context.code() or (  # type: ignore[attr-defined]
+                    grpc.StatusCode.OK if ok else grpc.StatusCode.UNKNOWN
+                )
+                log.log(
+                    level,
+                    "%s %s %.0f ms %s",
+                    method,
+                    code.name,
+                    (time.perf_counter() - start) * 1000,
+                    context.peer(),
+                )
+
+        return grpc.unary_unary_rpc_method_handler(
+            logged,
+            request_deserializer=handler.request_deserializer,
+            response_serializer=handler.response_serializer,
+        )
+
+
 def report_to_proto(report: Report) -> voice_pb2.AnalyzeResponse:
     fluency = report.fluency
     response = voice_pb2.AnalyzeResponse(
@@ -165,6 +221,7 @@ def build_server(
     limit = max_message_mb * 1024 * 1024
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=workers),
+        interceptors=[RequestLogger()],
         options=[
             ("grpc.max_receive_message_length", limit),
             ("grpc.max_send_message_length", limit),
