@@ -4,10 +4,14 @@ import functools
 import threading
 import warnings
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .errors import InvalidInput
+
+if TYPE_CHECKING:
+    from kokoro import KPipeline
 
 SAMPLE_RATE = 24000
 MAX_TEXT = 5000  # characters per request
@@ -49,7 +53,7 @@ class Speech:
 
 
 @functools.cache
-def pipeline(lang_code: str):
+def pipeline(lang_code: str) -> "KPipeline":
     from kokoro import KPipeline
 
     return KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M")
