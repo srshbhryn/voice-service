@@ -167,4 +167,7 @@ non-root user and has a healthcheck based on the gRPC health service.
 - Tests must not download models: fake engines by overriding `_generate` /
   `_run`, as `tests/test_server.py` does.
 - Don't commit generated code (`src/voice/`) or model files.
-- Small, focused commits with an imperative subject line.
+- Small, meaningful commits: each does one thing, can be described by a
+  short imperative subject line, and leaves the project working (tests and
+  `make lint` pass at every commit). Split unrelated changes into separate
+  commits.
