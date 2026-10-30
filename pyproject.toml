@@ -63,6 +63,7 @@ packages = ["voice_client", "voice_service"]
 exclude = ["^src/voice/"]
 warn_unused_ignores = true
 warn_redundant_casts = true
+check_untyped_defs = true
 
 # Generated code: checked only as far as the code using it needs.
 [[tool.mypy.overrides]]
