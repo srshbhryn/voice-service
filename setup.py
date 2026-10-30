@@ -1,4 +1,6 @@
-"""Build steps pyproject.toml can't express: generating the `voice.v1` stubs, and the requirements they imply.
+"""Build steps pyproject.toml can't express.
+
+Generating the `voice.v1` stubs, and the requirements they imply.
 
 The stubs (src/voice/, gitignored) are generated from proto/ whenever the
 package is built, so a wheel always matches the .proto it was built from.
@@ -24,23 +26,35 @@ def generate_stubs() -> None:
     from grpc_tools import protoc
 
     protos = sorted(str(p) for p in PROTO_DIR.rglob("*.proto"))
-    args = ["grpc_tools.protoc", f"-I{PROTO_DIR}", f"--python_out={OUT_DIR}", f"--pyi_out={OUT_DIR}",
-            f"--grpc_python_out={OUT_DIR}", *protos]
+    args = [
+        "grpc_tools.protoc",
+        f"-I{PROTO_DIR}",
+        f"--python_out={OUT_DIR}",
+        f"--pyi_out={OUT_DIR}",
+        f"--grpc_python_out={OUT_DIR}",
+        *protos,
+    ]
     if protoc.main(args) != 0:
         raise RuntimeError("protoc failed to generate the gRPC stubs")
     # Regular packages, so they install like any other.
-    for package in {p.parent for p in OUT_DIR.joinpath("voice").rglob("*_pb2.py")} | {OUT_DIR / "voice"}:
+    for package in {
+        p.parent for p in OUT_DIR.joinpath("voice").rglob("*_pb2.py")
+    } | {OUT_DIR / "voice"}:
         package.joinpath("__init__.py").touch()
 
 
 def runtime_requirements() -> list[str]:
-    stub_requirements = [r for r in requires("grpcio-tools") or []
-                         if re.match(r"(grpcio|protobuf)\b(?!-)", r, re.IGNORECASE)]
+    stub_requirements = [
+        r
+        for r in requires("grpcio-tools") or []
+        if re.match(r"(grpcio|protobuf)\b(?!-)", r, re.IGNORECASE)
+    ]
     return stub_requirements + ["grpcio-health-checking>=1.66"]
 
 
 class EggInfo(egg_info):
-    # Runs first for every build (sdist, wheel, editable): the stub packages must exist before files are listed.
+    # Runs first for every build (sdist, wheel, editable): the stub packages
+    # must exist before files are listed.
     def run(self):
         generate_stubs()
         super().run()
@@ -52,4 +66,7 @@ class BuildPy(build_py):
         super().run()
 
 
-setup(install_requires=runtime_requirements(), cmdclass={"egg_info": EggInfo, "build_py": BuildPy})
+setup(
+    install_requires=runtime_requirements(),
+    cmdclass={"egg_info": EggInfo, "build_py": BuildPy},
+)

@@ -12,7 +12,7 @@ ANALYSIS_RATE = 16000  # what the speech-to-text and phoneme models expect
 
 
 def decode(data: bytes, sample_rate: int = ANALYSIS_RATE) -> np.ndarray:
-    """An audio file (WAV, FLAC, OGG, MP3) → mono float32 samples at `sample_rate`."""
+    """An audio file (WAV, FLAC, OGG, MP3) → mono float32 at `sample_rate`."""
     if not data:
         raise InvalidInput("no audio")
     try:

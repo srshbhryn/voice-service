@@ -1,10 +1,13 @@
-"""Errors raised by the client, so callers don't need to handle gRPC errors themselves."""
+"""Errors raised by the client, so callers needn't handle gRPC errors."""
 
 import grpc
 
 
 class VoiceError(Exception):
-    """A call to the service failed. `code` is the gRPC status name, e.g. "DEADLINE_EXCEEDED"."""
+    """A call to the service failed.
+
+    `code` is the gRPC status name, e.g. "DEADLINE_EXCEEDED".
+    """
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}" if message else code)
@@ -13,7 +16,10 @@ class VoiceError(Exception):
 
 
 class InvalidInputError(VoiceError, ValueError):
-    """The service rejected the input (empty text, unknown voice, unreadable audio…); the message says why."""
+    """The service rejected the input; the message says why.
+
+    For example: empty text, unknown voice, unreadable audio.
+    """
 
 
 class ServiceUnavailableError(VoiceError, ConnectionError):
@@ -22,6 +28,8 @@ class ServiceUnavailableError(VoiceError, ConnectionError):
 
 def from_rpc_error(error: grpc.RpcError) -> VoiceError:
     code = error.code()
-    cls = {grpc.StatusCode.INVALID_ARGUMENT: InvalidInputError,
-           grpc.StatusCode.UNAVAILABLE: ServiceUnavailableError}.get(code, VoiceError)
+    cls = {
+        grpc.StatusCode.INVALID_ARGUMENT: InvalidInputError,
+        grpc.StatusCode.UNAVAILABLE: ServiceUnavailableError,
+    }.get(code, VoiceError)
     return cls(code.name, error.details() or "")

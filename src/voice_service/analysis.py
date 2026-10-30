@@ -1,4 +1,4 @@
-"""Analysis of recorded speech: verbatim transcript, fluency, pronunciation hints.
+"""Analysis of recorded speech: verbatim transcript, fluency, pronunciation.
 
 Speech-to-text: CrisperWhisper 2.0 (verbatim and intended text, word
 timestamps). Heard sounds: wav2vec2 phoneme recognizer. Dictionary sounds:
@@ -7,6 +7,7 @@ hints and recurring differences are the signal.
 """
 
 import functools
+import itertools
 import logging
 import re
 import threading
@@ -42,10 +43,12 @@ LANGUAGES = {
         espeak="en-us",
         fillers=frozenset("um uh er erm hmm mm ah eh".split()),
         function_words=frozenset(
-            "a an the to of and or but in on at for from with by as is are was were be been am i you he "
-            "she it we they me him her us them my your his its our their this that these those there here "
-            "do does did have has had will would can could should may might must not no so if then than "
-            "just i'm it's that's don't i've we're you're they're".split()
+            "a an the to of and or but in on at for from with by as is are "
+            "was were be been am i you he she it we they me him her us them "
+            "my your his its our their this that these those there here do "
+            "does did have has had will would can could should may might "
+            "must not no so if then than just i'm it's that's don't i've "
+            "we're you're they're".split(),
         ),
     ),
 }
@@ -53,15 +56,34 @@ LANGUAGES = {
 # Multi-sound symbols the phoneme model can emit as one token; split them so
 # both sides are spelled the same way.
 SPLIT = {
-    "əl": ["ə", "l"], "ɑːɹ": ["ɑː", "ɹ"], "ɔːɹ": ["ɔː", "ɹ"], "oːɹ": ["oː", "ɹ"], "ɛɹ": ["ɛ", "ɹ"],
-    "ɪɹ": ["ɪ", "ɹ"], "ʊɹ": ["ʊ", "ɹ"], "aɪɚ": ["aɪ", "ɚ"], "aɪə": ["aɪ", "ə"],
+    "əl": ["ə", "l"],
+    "ɑːɹ": ["ɑː", "ɹ"],
+    "ɔːɹ": ["ɔː", "ɹ"],
+    "oːɹ": ["oː", "ɹ"],
+    "ɛɹ": ["ɛ", "ɹ"],
+    "ɪɹ": ["ɪ", "ɹ"],
+    "ʊɹ": ["ʊ", "ɹ"],
+    "aɪɚ": ["aɪ", "ɚ"],
+    "aɪə": ["aɪ", "ə"],
 }
 # Pairs that are accent variation or recognizer noise, not errors
 # (compared after dropping the length mark ː).
-LOOSE = {frozenset(p) for p in [
-    ("ɾ", "t"), ("ɾ", "d"), ("ə", "ɐ"), ("ə", "ᵻ"), ("ɪ", "ᵻ"), ("ə", "ʌ"), ("ɐ", "ʌ"),
-    ("ɑ", "ɔ"), ("o", "oʊ"), ("e", "eɪ"), ("ɚ", "ɜ"),
-]}
+LOOSE = {
+    frozenset(p)
+    for p in [
+        ("ɾ", "t"),
+        ("ɾ", "d"),
+        ("ə", "ɐ"),
+        ("ə", "ᵻ"),
+        ("ɪ", "ᵻ"),
+        ("ə", "ʌ"),
+        ("ɐ", "ʌ"),
+        ("ɑ", "ɔ"),
+        ("o", "oʊ"),
+        ("e", "eɪ"),
+        ("ɚ", "ɜ"),
+    ]
+}
 
 
 @dataclass
@@ -128,14 +150,21 @@ class Fluency:
 def whisper_model(size: str):
     from crisperwhisper import CrisperWhisperModel
 
-    return CrisperWhisperModel(size, backend="ct2", device="cpu", compute_type="int8")
+    return CrisperWhisperModel(
+        size,
+        backend="ct2",
+        device="cpu",
+        compute_type="int8",
+    )
 
 
 @functools.cache
 def phoneme_model():
     from transformers import AutoModelForCTC, AutoProcessor
 
-    return AutoProcessor.from_pretrained(PHONEME_MODEL), AutoModelForCTC.from_pretrained(PHONEME_MODEL).eval()
+    processor = AutoProcessor.from_pretrained(PHONEME_MODEL)
+    model = AutoModelForCTC.from_pretrained(PHONEME_MODEL).eval()
+    return processor, model
 
 
 @functools.cache
@@ -145,9 +174,22 @@ def espeak(voice: str):
     return EspeakBackend(voice, with_stress=True)
 
 
-def transcribe(audio: np.ndarray, size: str, language: str) -> tuple[list[Word], str, str]:
-    verbatim, intended = whisper_model(size).transcribe_dual(audio, sr=SR, language=language, word_timestamps=True)
-    words = [Word(w.word.strip(), w.start, w.end) for w in verbatim.words or [] if w.word.strip()]
+def transcribe(
+    audio: np.ndarray,
+    size: str,
+    language: str,
+) -> tuple[list[Word], str, str]:
+    verbatim, intended = whisper_model(size).transcribe_dual(
+        audio,
+        sr=SR,
+        language=language,
+        word_timestamps=True,
+    )
+    words = [
+        Word(w.word.strip(), w.start, w.end)
+        for w in verbatim.words or []
+        if w.word.strip()
+    ]
     return words, verbatim.text.strip(), intended.text.strip()
 
 
@@ -162,7 +204,7 @@ def recognize_phones(audio: np.ndarray) -> list[tuple[str, float]]:
     phones = []
     window = 30 * SR
     for offset in range(0, len(audio), window):
-        piece = audio[offset:offset + window]
+        piece = audio[offset : offset + window]
         if len(piece) < SR // 10:
             break
         inputs = processor(piece, sampling_rate=SR, return_tensors="pt")
@@ -172,35 +214,57 @@ def recognize_phones(audio: np.ndarray) -> list[tuple[str, float]]:
         prev = None
         for i, token_id in enumerate(ids):
             if token_id != prev and token_id not in special:
-                phones.append((tokenizer.convert_ids_to_tokens(token_id), offset / SR + (i + 0.5) * frame))
+                phone = tokenizer.convert_ids_to_tokens(token_id)
+                phones.append((phone, offset / SR + (i + 0.5) * frame))
             prev = token_id
     return phones
 
 
-def assign_phones(words: list[Word], phones: list[tuple[str, float]], max_gap: float = 0.15) -> None:
+def assign_phones(
+    words: list[Word],
+    phones: list[tuple[str, float]],
+    max_gap: float = 0.15,
+) -> None:
     for phone, t in phones:
-        def distance(w: Word) -> float:
-            return 0.0 if w.start <= t <= w.end else min(abs(t - w.start), abs(t - w.end))
-        nearest = min(words, key=distance)
-        if distance(nearest) <= max_gap:
+        nearest = min(words, key=functools.partial(distance, t=t))
+        if distance(nearest, t) <= max_gap:
             nearest.heard.append(phone)
+
+
+def distance(w: Word, t: float) -> float:
+    """Seconds from time `t` to word `w`; 0 if `t` falls within it."""
+    if w.start <= t <= w.end:
+        return 0.0
+    return min(abs(t - w.start), abs(t - w.end))
 
 
 def split_phones(phones: list[str]) -> list[str]:
     return [part for p in phones for part in SPLIT.get(p, [p])]
 
 
-def dictionary_phones(keys: list[str], voice: str) -> dict[str, tuple[str, list[str]]]:
+def dictionary_phones(
+    keys: list[str],
+    voice: str,
+) -> dict[str, tuple[str, list[str]]]:
     """word → (IPA with stress marks, list of phones without stress)."""
     from phonemizer.separator import Separator
 
     backend = espeak(voice)
     shown = backend.phonemize(keys, strip=True)
-    # phonemizer requires distinct separators; "|" only matters for keys espeak splits ("e-mail").
-    spaced = backend.phonemize(keys, separator=Separator(phone=" ", word=" | ", syllable=""), strip=True)
+    # phonemizer requires distinct separators; "|" only matters for keys
+    # espeak splits ("e-mail").
+    spaced = backend.phonemize(
+        keys,
+        separator=Separator(phone=" ", word=" | ", syllable=""),
+        strip=True,
+    )
     result = {}
-    for key, ipa, phones in zip(keys, shown, spaced):
-        bare = [p.replace("ˈ", "").replace("ˌ", "") for p in phones.split() if p != "|"]
+    for key, ipa, phones in zip(keys, shown, spaced, strict=True):
+        bare = [
+            p.replace("ˈ", "").replace("ˌ", "")
+            for p in phones.split()
+            if p != "|"
+        ]
         result[key] = (ipa, split_phones([p for p in bare if p]))
     return result
 
@@ -211,19 +275,32 @@ def same(a: str, b: str) -> bool:
 
 
 def diff(expected: list[str], heard: list[str]) -> list[str]:
-    """Edit operations turning expected into heard: 'θ→t', '−d' (dropped), '+ə' (added)."""
+    """Edit operations turning expected into heard.
+
+    'θ→t' (substituted), '−d' (dropped), '+ə' (added).
+    """
     n, m = len(expected), len(heard)
-    cost = [[i + j if i == 0 or j == 0 else 0 for j in range(m + 1)] for i in range(n + 1)]
+    cost = [
+        [i + j if i == 0 or j == 0 else 0 for j in range(m + 1)]
+        for i in range(n + 1)
+    ]
     for i in range(1, n + 1):
         for j in range(1, m + 1):
             cost[i][j] = min(
                 cost[i - 1][j] + 1,
                 cost[i][j - 1] + 1,
-                cost[i - 1][j - 1] + (0 if same(expected[i - 1], heard[j - 1]) else 1),
+                cost[i - 1][j - 1]
+                + (0 if same(expected[i - 1], heard[j - 1]) else 1),
             )
     ops, i, j = [], n, m
     while i or j:
-        if i and j and cost[i][j] == cost[i - 1][j - 1] + (0 if same(expected[i - 1], heard[j - 1]) else 1):
+        if (
+            i
+            and j
+            and cost[i][j]
+            == cost[i - 1][j - 1]
+            + (0 if same(expected[i - 1], heard[j - 1]) else 1)
+        ):
             if not same(expected[i - 1], heard[j - 1]):
                 ops.append(f"{expected[i - 1]}→{heard[j - 1]}")
             i, j = i - 1, j - 1
@@ -238,10 +315,18 @@ def diff(expected: list[str], heard: list[str]) -> list[str]:
 
 def find_issues(words: list[Word], language: Language) -> list[Issue]:
     candidates = [
-        w for w in words
-        if not w.is_event and not w.is_cutoff and w.key and w.key not in language.function_words and w.heard
+        w
+        for w in words
+        if not w.is_event
+        and not w.is_cutoff
+        and w.key
+        and w.key not in language.function_words
+        and w.heard
     ]
-    dictionary = dictionary_phones(sorted({w.key for w in candidates}), language.espeak)
+    dictionary = dictionary_phones(
+        sorted({w.key for w in candidates}),
+        language.espeak,
+    )
     issues = []
     for w in candidates:
         ipa, expected = dictionary.get(w.key, ("", []))
@@ -263,11 +348,14 @@ def fluency(result: Analysis, pause_min: float) -> Fluency:
         words=len(speech),
         speaking_seconds=round(span, 1),
         fillers=dict(fillers.most_common()),
-        repeats=sum(1 for a, b in zip(speech, speech[1:]) if a.key and a.key == b.key),
+        repeats=sum(
+            1 for a, b in itertools.pairwise(speech) if a.key and a.key == b.key
+        ),
         false_starts=sum(1 for w in speech if w.is_cutoff),
         pauses=[
             Pause(round(a.end, 1), round(b.start - a.end, 1), b.text)
-            for a, b in zip(words, words[1:]) if b.start - a.end >= pause_min
+            for a, b in itertools.pairwise(words)
+            if b.start - a.end >= pause_min
         ],
     )
 
@@ -278,16 +366,24 @@ def recurring(issues: list[Issue]) -> dict[str, list[str]]:
     for issue in issues:
         for op in dict.fromkeys(issue.ops):
             seen[op].append(issue.word.key)
-    found = {op: list(dict.fromkeys(ws)) for op, ws in seen.items() if len(ws) >= 2}
+    found = {
+        op: list(dict.fromkeys(ws)) for op, ws in seen.items() if len(ws) >= 2
+    }
     return dict(sorted(found.items(), key=lambda kv: -len(kv[1])))
 
 
 class Analyzer:
-    """Thread-safe front for the analysis models; they load on first use (or `load`)."""
+    """Thread-safe front for the analysis models.
+
+    They load on first use, or on `load`.
+    """
 
     def __init__(self, model_size: str = "medium") -> None:
         if model_size not in MODEL_SIZES:
-            raise ValueError(f"unknown model size {model_size!r}; use one of: {', '.join(MODEL_SIZES)}")
+            raise ValueError(
+                f"unknown model size {model_size!r}; "
+                f"use one of: {', '.join(MODEL_SIZES)}",
+            )
         self.model_size = model_size
         self._lock = threading.Lock()
 
@@ -297,25 +393,47 @@ class Analyzer:
         for language in LANGUAGES.values():
             espeak(language.espeak)
 
-    def analyze(self, audio: np.ndarray, language: str = "en", pronunciation: bool = True) -> Analysis:
+    def analyze(
+        self,
+        audio: np.ndarray,
+        language: str = "en",
+        pronunciation: bool = True,
+    ) -> Analysis:
         """`audio`: mono float32 samples at ANALYSIS_RATE."""
         if language not in LANGUAGES:
-            raise InvalidInput(f"unsupported language {language!r}; supported: {', '.join(LANGUAGES)}")
+            raise InvalidInput(
+                f"unsupported language {language!r}; "
+                f"supported: {', '.join(LANGUAGES)}",
+            )
         if len(audio) < SR // 10:
             raise InvalidInput("audio is shorter than 0.1 s")
         with self._lock:
             return self._run(audio, language, pronunciation)
 
-    def _run(self, audio: np.ndarray, language: str, pronunciation: bool) -> Analysis:
+    def _run(
+        self,
+        audio: np.ndarray,
+        language: str,
+        pronunciation: bool,
+    ) -> Analysis:
         warnings.filterwarnings("ignore")
         from transformers.utils import logging as hf_logging
+
         hf_logging.set_verbosity_error()
 
         lang = LANGUAGES[language]
         duration = len(audio) / SR
         started = time.monotonic()
-        words, verbatim, intended = transcribe(audio, self.model_size, lang.whisper)
-        log.info("transcribed %.1fs of audio in %.1fs", duration, time.monotonic() - started)
+        words, verbatim, intended = transcribe(
+            audio,
+            self.model_size,
+            lang.whisper,
+        )
+        log.info(
+            "transcribed %.1fs of audio in %.1fs",
+            duration,
+            time.monotonic() - started,
+        )
 
         issues = None
         if pronunciation:
@@ -324,6 +442,16 @@ class Analyzer:
             if words:
                 assign_phones(words, recognize_phones(audio))
                 issues = find_issues(words, lang)
-            log.info("checked pronunciation in %.1fs", time.monotonic() - started)
-        return Analysis(duration, f"CrisperWhisper 2.0 {self.model_size}", language, words, verbatim, intended,
-                        issues)
+            log.info(
+                "checked pronunciation in %.1fs",
+                time.monotonic() - started,
+            )
+        return Analysis(
+            duration,
+            f"CrisperWhisper 2.0 {self.model_size}",
+            language,
+            words,
+            verbatim,
+            intended,
+            issues,
+        )

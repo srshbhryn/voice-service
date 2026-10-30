@@ -2,4 +2,4 @@
 
 
 class InvalidInput(ValueError):
-    """The request can't be served as given; the message says why, for the client."""
+    """The request can't be served as given; the message says why."""

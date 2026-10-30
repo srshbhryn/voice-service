@@ -1,4 +1,4 @@
-"""Python client for VoiceService: text-to-speech and analysis of recorded speech.
+"""Python client for VoiceService: text-to-speech and analysis of speech.
 
     from pathlib import Path
     from voice_client import VoiceClient
@@ -20,8 +20,32 @@ proto/voice/v1/voice.proto.
 
 from .client import VoiceClient
 from .errors import InvalidInputError, ServiceUnavailableError, VoiceError
-from .types import (Analysis, Fluency, Pause, Pronunciation, PronunciationIssue, RecurringDifference, Speech, Voice,
-                    Voices, Word)
+from .types import (
+    Analysis,
+    Fluency,
+    Pause,
+    Pronunciation,
+    PronunciationIssue,
+    RecurringDifference,
+    Speech,
+    Voice,
+    Voices,
+    Word,
+)
 
-__all__ = ["VoiceClient", "VoiceError", "InvalidInputError", "ServiceUnavailableError", "Speech", "Voice", "Voices",
-           "Analysis", "Word", "Fluency", "Pause", "Pronunciation", "PronunciationIssue", "RecurringDifference"]
+__all__ = [
+    "VoiceClient",
+    "VoiceError",
+    "InvalidInputError",
+    "ServiceUnavailableError",
+    "Speech",
+    "Voice",
+    "Voices",
+    "Analysis",
+    "Word",
+    "Fluency",
+    "Pause",
+    "Pronunciation",
+    "PronunciationIssue",
+    "RecurringDifference",
+]

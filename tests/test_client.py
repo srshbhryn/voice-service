@@ -14,7 +14,10 @@ from voice_service.server import VoiceServicer, build_server, set_health
 
 @pytest.fixture(scope="module")
 def server():
-    server, health_servicer, port = build_server(VoiceServicer(FakeSynthesizer(), FakeAnalyzer()), "localhost:0")
+    server, health_servicer, port = build_server(
+        VoiceServicer(FakeSynthesizer(), FakeAnalyzer()),
+        "localhost:0",
+    )
     server.start()
     yield health_servicer, f"localhost:{port}"
     server.stop(grace=None)
@@ -32,7 +35,11 @@ def test_synthesize_returns_the_recording(client):
     speech = client.synthesize("Hello")
     samples, sample_rate = sf.read(io.BytesIO(speech.audio))
     assert sample_rate == speech.sample_rate == tts.SAMPLE_RATE
-    assert len(samples) / sample_rate == pytest.approx(speech.duration_seconds) == pytest.approx(0.1)
+    assert (
+        len(samples) / sample_rate
+        == pytest.approx(speech.duration_seconds)
+        == pytest.approx(0.1)
+    )
     assert speech.ipa == ["ipa of Hello"]
 
 
@@ -46,12 +53,23 @@ def test_analyze_bytes(client):
     result = client.analyze(wav(2.0))
     assert result.duration_seconds == pytest.approx(2.0)
     assert (result.verbatim, result.intended) == ("I [um] think", "I think")
-    assert [(w.text, w.filler) for w in result.words] == [("I", False), ("[um]", True), ("think", False)]
+    assert [(w.text, w.filler) for w in result.words] == [
+        ("I", False),
+        ("[um]", True),
+        ("think", False),
+    ]
     assert result.words[2].heard_phones == ["t", "ɪ", "ŋ", "k"]
     assert result.fluency.fillers == {"um": 1}
-    assert [(p.seconds, p.before_word) for p in result.fluency.pauses] == [(pytest.approx(1.0), "think")]
+    assert [(p.seconds, p.before_word) for p in result.fluency.pauses] == [
+        (pytest.approx(1.0), "think"),
+    ]
     issue = result.pronunciation.issues[0]
-    assert (issue.word, issue.expected_ipa, issue.heard, issue.differences) == ("think", "θˈɪŋk", "tɪŋk", ["θ→t"])
+    assert (issue.word, issue.expected_ipa, issue.heard, issue.differences) == (
+        "think",
+        "θˈɪŋk",
+        "tɪŋk",
+        ["θ→t"],
+    )
 
 
 def test_analyze_path(client, tmp_path):

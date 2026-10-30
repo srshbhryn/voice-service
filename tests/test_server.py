@@ -16,19 +16,38 @@ from voice_service.server import VoiceServicer, build_server, set_health
 
 class FakeSynthesizer(tts.Synthesizer):
     def _generate(self, text, voice, speed):
-        return tts.Speech(np.zeros(tts.SAMPLE_RATE // 10, np.float32), tts.SAMPLE_RATE, [f"ipa of {text}"])
+        return tts.Speech(
+            np.zeros(tts.SAMPLE_RATE // 10, np.float32),
+            tts.SAMPLE_RATE,
+            [f"ipa of {text}"],
+        )
 
 
 class FakeAnalyzer(analysis.Analyzer):
     def _run(self, audio, language, pronunciation):
-        words = [Word("I", 0.0, 0.2), Word("[um]", 0.3, 0.5), Word("think", 1.5, 1.9, heard=["t", "ɪ", "ŋ", "k"])]
+        words = [
+            Word("I", 0.0, 0.2),
+            Word("[um]", 0.3, 0.5),
+            Word("think", 1.5, 1.9, heard=["t", "ɪ", "ŋ", "k"]),
+        ]
         issues = [Issue(words[2], "θˈɪŋk", ["θ→t"])] if pronunciation else None
-        return Analysis(len(audio) / 16000, "fake", language, words, "I [um] think", "I think", issues)
+        return Analysis(
+            len(audio) / 16000,
+            "fake",
+            language,
+            words,
+            "I [um] think",
+            "I think",
+            issues,
+        )
 
 
 @pytest.fixture(scope="module")
 def channel():
-    server, health_servicer, port = build_server(VoiceServicer(FakeSynthesizer(), FakeAnalyzer()), "localhost:0")
+    server, health_servicer, port = build_server(
+        VoiceServicer(FakeSynthesizer(), FakeAnalyzer()),
+        "localhost:0",
+    )
     set_health(health_servicer, health_pb2.HealthCheckResponse.SERVING)
     server.start()
     with grpc.insecure_channel(f"localhost:{port}") as channel:
@@ -43,12 +62,19 @@ def stub(channel):
 
 def wav(seconds: float, sample_rate: int = 44100, channels: int = 2) -> bytes:
     buf = io.BytesIO()
-    sf.write(buf, np.zeros((int(seconds * sample_rate), channels), np.float32), sample_rate, format="WAV")
+    sf.write(
+        buf,
+        np.zeros((int(seconds * sample_rate), channels), np.float32),
+        sample_rate,
+        format="WAV",
+    )
     return buf.getvalue()
 
 
 def test_health(channel):
-    response = health_pb2_grpc.HealthStub(channel).Check(health_pb2.HealthCheckRequest())
+    response = health_pb2_grpc.HealthStub(channel).Check(
+        health_pb2.HealthCheckRequest(),
+    )
     assert response.status == health_pb2.HealthCheckResponse.SERVING
 
 
@@ -66,11 +92,14 @@ def test_synthesize_returns_wav(stub):
     assert list(response.ipa) == ["ipa of Hello"]
 
 
-@pytest.mark.parametrize("request_", [
-    voice_pb2.SynthesizeRequest(text="  "),
-    voice_pb2.SynthesizeRequest(text="Hi", voice="nobody"),
-    voice_pb2.SynthesizeRequest(text="Hi", speed=5),
-])
+@pytest.mark.parametrize(
+    "request_",
+    [
+        voice_pb2.SynthesizeRequest(text="  "),
+        voice_pb2.SynthesizeRequest(text="Hi", voice="nobody"),
+        voice_pb2.SynthesizeRequest(text="Hi", speed=5),
+    ],
+)
 def test_synthesize_rejects_bad_input(stub, request_):
     with pytest.raises(grpc.RpcError) as e:
         stub.Synthesize(request_)
@@ -81,24 +110,39 @@ def test_analyze(stub):
     response = stub.Analyze(voice_pb2.AnalyzeRequest(audio=wav(2.0)))
     assert response.duration_seconds == pytest.approx(2.0)
     assert (response.verbatim, response.intended) == ("I [um] think", "I think")
-    assert [(w.text, w.filler) for w in response.words] == [("I", False), ("[um]", True), ("think", False)]
+    assert [(w.text, w.filler) for w in response.words] == [
+        ("I", False),
+        ("[um]", True),
+        ("think", False),
+    ]
     assert dict(response.fluency.fillers) == {"um": 1}
-    assert [(p.seconds, p.before_word) for p in response.fluency.pauses] == [(pytest.approx(1.0), "think")]
+    assert [(p.seconds, p.before_word) for p in response.fluency.pauses] == [
+        (pytest.approx(1.0), "think"),
+    ]
     issue = response.pronunciation.issues[0]
-    assert (issue.word, issue.heard, list(issue.differences)) == ("think", "tɪŋk", ["θ→t"])
+    assert (issue.word, issue.heard, list(issue.differences)) == (
+        "think",
+        "tɪŋk",
+        ["θ→t"],
+    )
 
 
 def test_analyze_without_pronunciation(stub):
-    response = stub.Analyze(voice_pb2.AnalyzeRequest(audio=wav(1.0), skip_pronunciation=True))
+    response = stub.Analyze(
+        voice_pb2.AnalyzeRequest(audio=wav(1.0), skip_pronunciation=True),
+    )
     assert not response.HasField("pronunciation")
 
 
-@pytest.mark.parametrize("request_", [
-    voice_pb2.AnalyzeRequest(),
-    voice_pb2.AnalyzeRequest(audio=b"not audio"),
-    voice_pb2.AnalyzeRequest(audio=wav(1.0), language="xx"),
-    voice_pb2.AnalyzeRequest(audio=wav(1.0), pause_min_seconds=-1),
-])
+@pytest.mark.parametrize(
+    "request_",
+    [
+        voice_pb2.AnalyzeRequest(),
+        voice_pb2.AnalyzeRequest(audio=b"not audio"),
+        voice_pb2.AnalyzeRequest(audio=wav(1.0), language="xx"),
+        voice_pb2.AnalyzeRequest(audio=wav(1.0), pause_min_seconds=-1),
+    ],
+)
 def test_analyze_rejects_bad_input(stub, request_):
     with pytest.raises(grpc.RpcError) as e:
         stub.Analyze(request_)
@@ -111,11 +155,19 @@ class BrokenAnalyzer(analysis.Analyzer):
 
 
 def test_engine_failure_is_not_blamed_on_the_client():
-    server, _, port = build_server(VoiceServicer(FakeSynthesizer(), BrokenAnalyzer()), "localhost:0")
+    server, _, port = build_server(
+        VoiceServicer(FakeSynthesizer(), BrokenAnalyzer()),
+        "localhost:0",
+    )
     server.start()
     try:
-        with grpc.insecure_channel(f"localhost:{port}") as channel, pytest.raises(grpc.RpcError) as e:
-            voice_pb2_grpc.VoiceServiceStub(channel).Analyze(voice_pb2.AnalyzeRequest(audio=wav(1.0)))
+        with (
+            grpc.insecure_channel(f"localhost:{port}") as channel,
+            pytest.raises(grpc.RpcError) as e,
+        ):
+            voice_pb2_grpc.VoiceServiceStub(channel).Analyze(
+                voice_pb2.AnalyzeRequest(audio=wav(1.0)),
+            )
         assert e.value.code() == grpc.StatusCode.UNKNOWN
     finally:
         server.stop(grace=None)
