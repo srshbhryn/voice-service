@@ -7,7 +7,6 @@ environment variable (shown in `<command> --help`).
 
 import dataclasses
 import json
-import logging
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -20,8 +19,14 @@ from . import analysis, models, tts
 from .analysis import phonemes, whisper
 from .errors import InvalidInput, SetupError
 from .service import VoiceService
+from .utils import logs
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+# Commands whose output on stdout is their result: they log to stderr, so
+# that the output stays parseable (`analyze speech.wav | jq`). The rest log
+# to stdout.
+PRINTS_RESULTS = frozenset({"voices", "say", "analyze"})
 
 Decorator = Callable[[Any], Any]
 
@@ -64,19 +69,11 @@ def options(*decorators: Decorator) -> Decorator:
 
 
 def set_up_logging(
-    _ctx: click.Context,
+    ctx: click.Context,
     _param: click.Parameter,
     level: str,
 ) -> None:
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    # Hugging Face's HTTP clients log every request at INFO.
-    for name in ("httpx", "httpx2", "huggingface_hub"):
-        logging.getLogger(name).setLevel(
-            max(logging.WARNING, logging.getLogger().level),
-        )
+    logs.set_up(level, stdout=ctx.command.name not in PRINTS_RESULTS)
 
 
 common = options(
@@ -93,6 +90,8 @@ common = options(
         type=click.Choice(LOG_LEVELS, case_sensitive=False),
         default="INFO",
         callback=set_up_logging,
+        help="logs are JSON lines, on stdout (on stderr for commands that "
+        "print a result)",
         expose_value=False,
     ),
 )

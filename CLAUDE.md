@@ -93,6 +93,8 @@ src/voice_service/
   audio.py      # decode uploaded files, encode WAV
   errors.py     # InvalidInput, ModelMissing: bad requests and setups vs.
                 # server failures
+  utils/        # helpers that belong to no single layer:
+    logs.py           # logs as JSON lines, on stdout
   client.py     # reference CLI client (also the Docker healthcheck)
 src/voice_client/  # client library for other projects (the `voice-client` distribution)
 src/voice/      # generated stubs (gitignored), from `make proto`
@@ -227,7 +229,10 @@ a healthcheck based on the gRPC health service.
 
   Ruff enforces this (COM812 plus the formatter). Wrap long comments and
   docstrings by hand.
-- Log with `logging`, never `print`, in server code.
+- Log with `logging`, never `print`, in server code. Logs are JSON lines
+  (`utils/logs.py`), on stdout, or stderr for the commands whose stdout is
+  their result (`voices`, `say`, `analyze`). Put values worth filtering on in
+  `extra=` fields, which become keys of the line.
 - Tests must not download models: fake engines by overriding `_generate` /
   `_run`, as `tests/fakes.py` does, and fake `download.fetch`. Engines take an
   instance from their pools inside those methods, so fakes never load one.

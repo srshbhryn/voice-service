@@ -141,6 +141,10 @@ torch (`requirements.txt` installs the CPU build):
 
 With Docker, pass them as env vars: `docker run -e VOICE_ASR_MODEL=small …`.
 
+Logs are JSON, one object per line (`time`, `level`, `logger`, `message`,
+plus fields of their own), written to stdout; `voices`, `say` and `analyze`
+write them to stderr instead, since their stdout is the result.
+
 #### Instances
 
 Each model instance serves one request at a time; a request that needs a
