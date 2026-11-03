@@ -131,13 +131,21 @@ class RequestLogger(grpc.ServerInterceptor):
                 code = context.code() or (  # type: ignore[attr-defined]
                     grpc.StatusCode.OK if ok else grpc.StatusCode.UNKNOWN
                 )
+                ms = round((time.perf_counter() - start) * 1000)
+                peer = context.peer()
                 log.log(
                     level,
-                    "%s %s %.0f ms %s",
+                    "%s %s %d ms %s",
                     method,
                     code.name,
-                    (time.perf_counter() - start) * 1000,
-                    context.peer(),
+                    ms,
+                    peer,
+                    extra={
+                        "grpc_method": method,
+                        "grpc_code": code.name,
+                        "duration_ms": ms,
+                        "peer": peer,
+                    },
                 )
 
         return grpc.unary_unary_rpc_method_handler(

@@ -123,12 +123,20 @@ def test_calls_are_logged_with_status(stub, caplog):
     stub.Synthesize(voice_pb2.SynthesizeRequest(text="Hello"))
     with pytest.raises(grpc.RpcError):
         stub.Synthesize(voice_pb2.SynthesizeRequest(text="  "))
-    messages = [r.getMessage().split()[:2] for r in caplog.records]
-    assert messages == [
-        ["/voice.v1.VoiceService/Synthesize", "OK"],
-        ["/voice.v1.VoiceService/Synthesize", "INVALID_ARGUMENT"],
+    calls = [(r.grpc_method, r.grpc_code) for r in caplog.records]
+    assert calls == [
+        ("/voice.v1.VoiceService/Synthesize", "OK"),
+        ("/voice.v1.VoiceService/Synthesize", "INVALID_ARGUMENT"),
     ]
-    assert all(r.getMessage().split()[3] == "ms" for r in caplog.records)
+    assert all(isinstance(r.duration_ms, int) for r in caplog.records)
+    assert all(r.peer for r in caplog.records)
+    assert (
+        caplog.records[0]
+        .getMessage()
+        .startswith(
+            "/voice.v1.VoiceService/Synthesize OK ",
+        )
+    )
 
 
 def test_health_checks_are_not_logged_at_info(channel, caplog):

@@ -129,6 +129,7 @@ class VoiceService:
                     "fail until it is (`python -m voice_service download`)",
                     spec.name,
                     engine.store.root,
+                    extra={"model": spec.name},
                 )
         return complete
 

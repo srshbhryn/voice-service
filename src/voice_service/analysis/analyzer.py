@@ -117,10 +117,16 @@ class Analyzer:
                 audio,
                 lang.whisper,
             )
+        elapsed = time.monotonic() - started
         log.info(
             "transcribed %.1fs of audio in %.1fs",
             duration,
-            time.monotonic() - started,
+            elapsed,
+            extra={
+                "step": "transcribe",
+                "audio_seconds": round(duration, 2),
+                "elapsed_seconds": round(elapsed, 2),
+            },
         )
 
         issues = None
@@ -132,9 +138,15 @@ class Analyzer:
                     phones = phonemes.recognize(recognizer, audio)
                 phonemes.assign(words, phones)
                 issues = find_issues(words, lang)
+            elapsed = time.monotonic() - started
             log.info(
                 "checked pronunciation in %.1fs",
-                time.monotonic() - started,
+                elapsed,
+                extra={
+                    "step": "pronunciation",
+                    "audio_seconds": round(duration, 2),
+                    "elapsed_seconds": round(elapsed, 2),
+                },
             )
         return Analysis(
             duration,

@@ -27,7 +27,11 @@ def download(
     installed = []
     for spec in specs:
         if store.has(spec) and not force:
-            log.info("%s: already installed", spec.name)
+            log.info(
+                "%s: already installed",
+                spec.name,
+                extra={"model": spec.name},
+            )
             continue
         install(store, spec)
         installed.append(spec)
@@ -42,10 +46,15 @@ def install(store: ModelStore, spec: ModelSpec) -> None:
     """
     staging = store.root / f".{spec.name}.partial"
     shutil.rmtree(staging, ignore_errors=True)
-    log.info("%s: downloading %s", spec.name, spec.repo)
+    log.info(
+        "%s: downloading %s",
+        spec.name,
+        spec.repo,
+        extra={"model": spec.name},
+    )
     files = fetch(spec.repo, spec.patterns, staging / "download")
     if spec.convert:
-        log.info("%s: converting", spec.name)
+        log.info("%s: converting", spec.name, extra={"model": spec.name})
         spec.convert(files, staging / "converted")
         files = staging / "converted"
     missing = [name for name in spec.required if not (files / name).is_file()]
@@ -57,7 +66,12 @@ def install(store: ModelStore, spec: ModelSpec) -> None:
     shutil.rmtree(target, ignore_errors=True)
     files.rename(target)
     shutil.rmtree(staging)
-    log.info("%s: installed in %s", spec.name, target)
+    log.info(
+        "%s: installed in %s",
+        spec.name,
+        target,
+        extra={"model": spec.name},
+    )
 
 
 def fetch(repo: str, patterns: Iterable[str], directory: Path) -> Path:
