@@ -38,9 +38,10 @@ string, 0) mean "use the default", as documented in the proto.
 
 ## Models
 
-All local, loaded lazily on first use (or at startup with `--preload`),
-cached for the life of the process, and each engine is guarded by a lock,
-since the models aren't known to be thread-safe. They run on the GPU or CPU
+All local, and cached for the life of the process. `serve` and `runpod` load
+them at startup, before reporting healthy or taking jobs; `say` and `analyze`
+load only what they use, on first use. Each engine is guarded by a lock, since
+the models aren't known to be thread-safe. They run on the GPU or CPU
 (`--device auto|cpu|cuda`; `auto` uses the GPU when torch sees one).
 
 - Text-to-speech: Kokoro-82M (English voices, US and UK).
@@ -128,7 +129,7 @@ var / default): `--models-dir` `VOICE_MODELS_DIR` `~/.cache/voice-service`;
 `--device` `VOICE_DEVICE` auto; `--asr-model` `VOICE_ASR_MODEL` medium;
 `--log-level` `VOICE_LOG_LEVEL` INFO; for `serve` also `--address`
 `VOICE_ADDRESS` `[::]:50051`; `--workers` `VOICE_WORKERS` 4;
-`--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64; `--preload` `VOICE_PRELOAD=1`.
+`--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64.
 
 Client, against a running server (`VOICE_SERVER`, default `localhost:50051`):
 

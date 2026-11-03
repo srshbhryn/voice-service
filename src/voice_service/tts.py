@@ -66,7 +66,7 @@ class Speech:
 class Synthesizer:
     """Thread-safe front for Kokoro.
 
-    The model loads from `store` on first use, or on `load`.
+    The model and voices load from `store` on `load`, or else on first use.
     """
 
     def __init__(self, store: ModelStore, device: str = "cpu") -> None:
@@ -81,8 +81,8 @@ class Synthesizer:
 
     def load(self) -> None:
         with self._lock:
-            for lang_code in sorted({name[0] for name in VOICES}):
-                self._pipeline(lang_code)
+            for name in VOICES:
+                self._pipeline(name[0]).load_voice(self._voice_pack(name))
 
     def synthesize(
         self,
@@ -109,8 +109,8 @@ class Synthesizer:
     def _generate(self, text: str, voice: str, speed: float) -> Speech:
         warnings.filterwarnings("ignore")
         chunks, ipa = [], []
-        pack = self.store.path(MODEL) / "voices" / f"{voice}.pt"
-        results = self._pipeline(voice[0])(text, voice=str(pack), speed=speed)
+        pack = self._voice_pack(voice)
+        results = self._pipeline(voice[0])(text, voice=pack, speed=speed)
         for _graphemes, phonemes, audio in results:
             ipa.append(phonemes)
             if audio is not None:
@@ -118,6 +118,9 @@ class Synthesizer:
         if not chunks:
             raise RuntimeError("Kokoro produced no audio")
         return Speech(np.concatenate(chunks), SAMPLE_RATE, ipa)
+
+    def _voice_pack(self, voice: str) -> str:
+        return str(self.store.path(MODEL) / "voices" / f"{voice}.pt")
 
     # Loaders: call with the lock held.
 

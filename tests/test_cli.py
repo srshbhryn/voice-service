@@ -139,7 +139,6 @@ def test_serve_settings_from_the_environment(service, monkeypatch):
     monkeypatch.setenv("VOICE_ADDRESS", "localhost:1234")
     monkeypatch.setenv("VOICE_WORKERS", "2")
     monkeypatch.setenv("VOICE_MAX_MESSAGE_MB", "8")
-    monkeypatch.setenv("VOICE_PRELOAD", "1")
     monkeypatch.setenv("VOICE_LOG_LEVEL", "warning")
     run("serve")
-    assert calls == [("localhost:1234", 2, 8, True)]
+    assert calls == [("localhost:1234", 2, 8)]

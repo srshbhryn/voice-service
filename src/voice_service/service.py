@@ -97,7 +97,7 @@ class VoiceService:
         device: str = "auto",
         asr_model: str = "medium",
     ) -> "VoiceService":
-        """The service with the real engines; models load on first use."""
+        """The service with the real engines; nothing is loaded yet."""
         store = models.ModelStore(models_dir)
         device = models.resolve_device(device)
         return cls(
@@ -120,7 +120,10 @@ class VoiceService:
         return complete
 
     def load(self) -> None:
-        """Load the installed models now, rather than on first use."""
+        """Load the installed models now, rather than on first use.
+
+        Servers do this at startup; one-off commands load only what they use.
+        """
         log.info(
             "loading models (speech-to-text: CrisperWhisper %s, on %s)…",
             self.analyzer.model_size,

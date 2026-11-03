@@ -154,7 +154,7 @@ class VoiceClient:
     def is_ready(self, *, timeout: float = 3.0) -> bool:
         """Whether the server is up and ready to serve.
 
-        It isn't while loading models with --preload.
+        It isn't while the server is loading its models.
         """
         try:
             response = self._health.Check(

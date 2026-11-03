@@ -248,7 +248,6 @@ def serve(
     address: str,
     workers: int,
     max_message_mb: int,
-    preload: bool,
 ) -> None:
     server, health_servicer, port = build_server(
         VoiceServicer(service),
@@ -260,8 +259,7 @@ def serve(
     server.start()
     log.info("listening on port %d", port)
     service.check_models()
-    if preload:
-        service.load()
+    service.load()
     set_health(health_servicer, health_pb2.HealthCheckResponse.SERVING)
 
     stop = threading.Event()

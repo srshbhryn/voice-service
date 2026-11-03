@@ -123,9 +123,9 @@ def service(models_dir: Path, device: str, asr_model: str) -> VoiceService:
 
 @root.command(
     short_help="run the gRPC server",
-    help="Serve VoiceService over gRPC. Models load from the models "
-    "directory only; requests that need a model that isn't installed fail "
-    "with FAILED_PRECONDITION.",
+    help="Serve VoiceService over gRPC. Loads the models from the models "
+    "directory, and only then reports healthy; requests that need a model "
+    "that isn't installed fail with FAILED_PRECONDITION.",
 )
 @common
 @engines
@@ -142,12 +142,6 @@ def service(models_dir: Path, device: str, asr_model: str) -> VoiceService:
     default=64,
     help="largest request/response",
 )
-@setting(
-    "--preload/--no-preload",
-    "VOICE_PRELOAD",
-    default=False,
-    help="load all models before reporting healthy",
-)
 def serve(
     models_dir: Path,
     device: str,
@@ -155,7 +149,6 @@ def serve(
     address: str,
     workers: int,
     max_message_mb: int,
-    preload: bool,
 ) -> None:
     # Imported here so other commands work before `make proto`.
     from .grpc_server import serve
@@ -165,7 +158,6 @@ def serve(
         address,
         workers,
         max_message_mb,
-        preload,
     )
 
 

@@ -36,7 +36,6 @@ services:
       - "50051:50051"
     environment:
       VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-medium}
-      VOICE_PRELOAD: "1"
     volumes:
       # Read-only: the server never downloads anything.
       - models:/models:ro

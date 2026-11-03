@@ -65,7 +65,7 @@ no separate images.
 
 ```bash
 docker run --rm -v voice-models:/models voice-service:cpu python -m voice_service download
-docker run --rm -p 50051:50051 -v voice-models:/models:ro -e VOICE_PRELOAD=1 voice-service:cpu
+docker run --rm -p 50051:50051 -v voice-models:/models:ro voice-service:cpu
 docker run --rm -p 50051:50051 --gpus all -v voice-models:/models:ro voice-service:gpu
 docker run --rm -p 50051:50051 --gpus all voice-service:gpu-baked
 ```
@@ -88,11 +88,11 @@ make download   # install the models into ~/.cache/voice-service
 make run        # serve on [::]:50051
 ```
 
-For a smaller, faster speech-to-text model and to load everything up front:
+For a smaller, faster speech-to-text model:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m voice_service download --asr-model small
-PYTHONPATH=src .venv/bin/python -m voice_service serve --asr-model small --preload
+PYTHONPATH=src .venv/bin/python -m voice_service serve --asr-model small
 ```
 
 ### Models
@@ -135,7 +135,6 @@ torch (`requirements.txt` installs the CPU build):
 | `--address` (`serve`) | `VOICE_ADDRESS` | `[::]:50051` |
 | `--workers` (`serve`) | `VOICE_WORKERS` | `4` |
 | `--max-message-mb` (`serve`) | `VOICE_MAX_MESSAGE_MB` | `64` |
-| `--preload` (`serve`) | `VOICE_PRELOAD=1` | off |
 
 With Docker, pass them as env vars: `docker run -e VOICE_ASR_MODEL=small …`.
 
@@ -245,8 +244,8 @@ One client is thread-safe and should be reused. Failed calls raise
 says why), `ServiceUnavailableError` when the server can't be reached,
 `ModelsUnavailableError` when the server doesn't have a model installed.
 
-If the server didn't preload the models, the first `synthesize` or `analyze`
-call is slow while they load; the default timeouts allow for that.
+The server loads its models at startup, and `is_ready()` is false until it
+has. Calls made before that wait for them; the default timeouts allow for it.
 
 ### Build
 

@@ -411,7 +411,7 @@ def recurring(issues: list[Issue]) -> dict[str, list[str]]:
 class Analyzer:
     """Thread-safe front for the analysis models.
 
-    They load from `store` on first use, or on `load`.
+    They load from `store` on `load`, or else on first use.
     """
 
     def __init__(

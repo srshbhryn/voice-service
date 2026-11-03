@@ -66,8 +66,7 @@ FROM app AS server
 RUN useradd --create-home --uid 1000 app && mkdir /models && chown app /models
 USER app
 EXPOSE 50051
-# Start period: with VOICE_PRELOAD=1 the server reports healthy only once the
-# models are loaded.
+# Start period: the server reports healthy only once the models are loaded.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5m \
     CMD ["python", "-m", "voice_service.client", "health"]
 CMD ["python", "-m", "voice_service", "serve"]
@@ -84,8 +83,7 @@ ARG DEVICE=cuda
 RUN python -m voice_service download --asr-model ${ASR_MODEL} \
  && rm -rf /home/app/.cache/huggingface
 ENV VOICE_ASR_MODEL=${ASR_MODEL} \
-    VOICE_DEVICE=${DEVICE} \
-    VOICE_PRELOAD=1
+    VOICE_DEVICE=${DEVICE}
 
 
 # The default target: models come from a volume on /models.
