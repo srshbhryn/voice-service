@@ -105,7 +105,7 @@ the missing ones at startup. Install them with `download`:
 ```bash
 python -m voice_service download                      # what's missing
 python -m voice_service download --force              # everything, again
-python -m voice_service download --asr-model small turbo
+python -m voice_service download --asr-model small --asr-model turbo
 ```
 
 Each model is a directory in the models directory: `kokoro-82m`,

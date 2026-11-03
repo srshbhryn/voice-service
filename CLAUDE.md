@@ -122,7 +122,7 @@ make format  # ruff check --fix, ruff format
 ```
 
 Commands: `serve` (gRPC), `runpod` (RunPod serverless worker), `download`
-(`--force` to reinstall, `--asr-model small medium …` for several sizes),
+(`--force` to reinstall, `--asr-model small --asr-model medium` for several sizes),
 and `voices`, `say`, `analyze`, which run in process, without a server. Configuration (flag / env
 var / default): `--models-dir` `VOICE_MODELS_DIR` `~/.cache/voice-service`;
 `--device` `VOICE_DEVICE` auto; `--asr-model` `VOICE_ASR_MODEL` medium;

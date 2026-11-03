@@ -5,30 +5,70 @@ operation here, without a server. Every option can also be set with an
 environment variable (shown in `<command> --help`).
 """
 
-import argparse
 import dataclasses
 import json
 import logging
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+import click
 
 from . import analysis, models, tts
 from .errors import InvalidInput, SetupError
 from .service import VoiceService
 
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+Decorator = Callable[[Any], Any]
+
 
 def main(argv: Sequence[str] | None = None) -> None:
-    root = parser()
-    args, unknown = root.parse_known_args(argv)
-    # The RunPod library reads its own options (--test_input, --rp_serve_api,
-    # …) from the command line.
-    if unknown and args.run is not runpod:
-        root.error(f"unrecognized arguments: {' '.join(unknown)}")
+    try:
+        root.main(argv)
+    except (InvalidInput, SetupError) as e:
+        sys.exit(f"error: {e}")
+
+
+@click.group(
+    help=__doc__,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+def root() -> None:
+    pass
+
+
+def setting(flags: str, envvar: str, **attrs: Any) -> Decorator:
+    """An option that an environment variable can set too."""
+    return click.option(
+        flags,
+        envvar=envvar,
+        show_envvar=True,
+        show_default=True,
+        **attrs,
+    )
+
+
+def options(*decorators: Decorator) -> Decorator:
+    """Several options as one decorator, for commands to share."""
+
+    def apply(command: Any) -> Any:
+        for decorator in reversed(decorators):
+            command = decorator(command)
+        return command
+
+    return apply
+
+
+def set_up_logging(
+    _ctx: click.Context,
+    _param: click.Parameter,
+    level: str,
+) -> None:
     logging.basicConfig(
-        level=args.log_level.upper(),
+        level=level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     # Hugging Face's HTTP clients log every request at INFO.
@@ -36,58 +76,188 @@ def main(argv: Sequence[str] | None = None) -> None:
         logging.getLogger(name).setLevel(
             max(logging.WARNING, logging.getLogger().level),
         )
-    try:
-        args.run(args)
-    except (InvalidInput, SetupError) as e:
-        sys.exit(f"error: {e}")
 
 
-def service(args: argparse.Namespace) -> VoiceService:
+common = options(
+    setting(
+        "--models-dir",
+        "VOICE_MODELS_DIR",
+        type=click.Path(path_type=Path),
+        default=models.DEFAULT_DIR,
+        help="where the models are installed",
+    ),
+    setting(
+        "--log-level",
+        "VOICE_LOG_LEVEL",
+        type=click.Choice(LOG_LEVELS, case_sensitive=False),
+        default="INFO",
+        callback=set_up_logging,
+        expose_value=False,
+    ),
+)
+
+# For commands that run the models.
+engines = options(
+    setting(
+        "--device",
+        "VOICE_DEVICE",
+        type=click.Choice(models.DEVICES),
+        default="auto",
+        help="where models run; auto = the GPU if there is one, else the CPU",
+    ),
+    setting(
+        "--asr-model",
+        "VOICE_ASR_MODEL",
+        type=click.Choice(analysis.MODEL_SIZES),
+        default="medium",
+        help="CrisperWhisper size",
+    ),
+)
+
+
+def service(models_dir: Path, device: str, asr_model: str) -> VoiceService:
     """The service, for commands that run models."""
     offline()
-    return VoiceService.create(args.models_dir, args.device, args.asr_model)
+    return VoiceService.create(models_dir, device, asr_model)
 
 
-def serve(args: argparse.Namespace) -> None:
+@root.command(
+    short_help="run the gRPC server",
+    help="Serve VoiceService over gRPC. Models load from the models "
+    "directory only; requests that need a model that isn't installed fail "
+    "with FAILED_PRECONDITION.",
+)
+@common
+@engines
+@setting(
+    "--address",
+    "VOICE_ADDRESS",
+    default="[::]:50051",
+    help="host:port to listen on",
+)
+@setting("--workers", "VOICE_WORKERS", default=4, help="request threads")
+@setting(
+    "--max-message-mb",
+    "VOICE_MAX_MESSAGE_MB",
+    default=64,
+    help="largest request/response",
+)
+@setting(
+    "--preload/--no-preload",
+    "VOICE_PRELOAD",
+    default=False,
+    help="load all models before reporting healthy",
+)
+def serve(
+    models_dir: Path,
+    device: str,
+    asr_model: str,
+    address: str,
+    workers: int,
+    max_message_mb: int,
+    preload: bool,
+) -> None:
     # Imported here so other commands work before `make proto`.
     from .grpc_server import serve
 
     serve(
-        service(args),
-        args.address,
-        args.workers,
-        args.max_message_mb,
-        args.preload,
+        service(models_dir, device, asr_model),
+        address,
+        workers,
+        max_message_mb,
+        preload,
     )
 
 
-def runpod(args: argparse.Namespace) -> None:
+# The RunPod library reads its own options (--test_input, --rp_serve_api, …)
+# from the command line.
+@root.command(
+    short_help="run as a RunPod serverless worker",
+    help="Take jobs from RunPod; see runpod_handler.py for their input and "
+    "output. Loads the installed models first. The RunPod library's own "
+    "options (--test_input, --rp_serve_api, …) are passed on to it.",
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
+)
+@common
+@engines
+def runpod(models_dir: Path, device: str, asr_model: str) -> None:
     from .runpod_handler import start
 
-    start(service(args))
+    start(service(models_dir, device, asr_model))
 
 
-def voices(args: argparse.Namespace) -> None:
+@root.command(help="list the voices `say` accepts, as JSON")
+@common
+def voices(models_dir: Path) -> None:
     # Listing voices needs no models, so no device either.
-    print_json(VoiceService.create(args.models_dir, "cpu").voices())
+    print_json(VoiceService.create(models_dir, "cpu").voices())
 
 
-def say(args: argparse.Namespace) -> None:
-    speech = service(args).synthesize(args.text, args.voice, args.speed)
-    args.out.write_bytes(speech.audio)
+@root.command(
+    short_help="synthesize text to a WAV file; prints its IPA",
+    help="Synthesize text in this process, without a server.",
+)
+@common
+@engines
+@click.argument("text")
+@click.option(
+    "-o",
+    "--out",
+    type=click.Path(path_type=Path),
+    required=True,
+)
+@click.option("-v", "--voice", default="", help="default af_heart")
+@click.option("-s", "--speed", default=0.0)
+def say(
+    models_dir: Path,
+    device: str,
+    asr_model: str,
+    text: str,
+    out: Path,
+    voice: str,
+    speed: float,
+) -> None:
+    speech = service(models_dir, device, asr_model).synthesize(
+        text,
+        voice,
+        speed,
+    )
+    out.write_bytes(speech.audio)
     print("\n".join(speech.ipa))
 
 
-def analyze(args: argparse.Namespace) -> None:
+@root.command(
+    short_help="analyze an audio file; prints JSON",
+    help="Analyze a recording in this process, without a server.",
+)
+@common
+@engines
+@click.argument("audio", type=click.Path(path_type=Path))
+@click.option("--language", default="", help="default en")
+@click.option("--no-pronunciation", is_flag=True)
+@click.option(
+    "--pause",
+    default=0.0,
+    help="min pause length in seconds (default 0.5)",
+)
+def analyze(
+    models_dir: Path,
+    device: str,
+    asr_model: str,
+    audio: Path,
+    language: str,
+    no_pronunciation: bool,
+    pause: float,
+) -> None:
     try:
-        audio = args.audio.read_bytes()
+        recording = audio.read_bytes()
     except OSError as e:
-        raise InvalidInput(f"can't read {args.audio}: {e.strerror}") from None
-    report = service(args).analyze(
-        audio,
-        args.language,
-        args.no_pronunciation,
-        args.pause,
+        raise InvalidInput(f"can't read {audio}: {e.strerror}") from None
+    report = service(models_dir, device, asr_model).analyze(
+        recording,
+        language,
+        no_pronunciation,
+        pause,
     )
     print_json(report)
 
@@ -99,15 +269,38 @@ def print_json(result: Any) -> None:
     )
 
 
-def download(args: argparse.Namespace) -> None:
+@root.command(
+    short_help="install the models into the models directory",
+    help="Download the models from Hugging Face into the models directory. "
+    "Models already installed are skipped, unless --force.",
+)
+@common
+@setting(
+    "--asr-model",
+    "VOICE_ASR_MODEL",
+    type=click.Choice(analysis.MODEL_SIZES),
+    multiple=True,
+    default=("medium",),
+    help="CrisperWhisper sizes to install; repeat the flag for several",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="download and install again even if already installed",
+)
+def download(
+    models_dir: Path,
+    asr_model: tuple[str, ...],
+    force: bool,
+) -> None:
     from .download import download
 
     specs = [
         tts.MODEL,
-        *(analysis.whisper_model_spec(size) for size in args.asr_model),
+        *(analysis.whisper_model_spec(size) for size in asr_model),
         analysis.PHONEME_MODEL,
     ]
-    download(models.ModelStore(args.models_dir), specs, args.force)
+    download(models.ModelStore(models_dir), specs, force)
 
 
 def offline() -> None:
@@ -117,149 +310,3 @@ def offline() -> None:
     under them from quietly downloading anything they find missing.
     """
     os.environ["HF_HUB_OFFLINE"] = "1"
-
-
-def parser() -> argparse.ArgumentParser:
-    env = os.environ.get
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument(
-        "--models-dir",
-        type=Path,
-        default=models.default_dir(),
-        help="where the models are installed "
-        f"(VOICE_MODELS_DIR, default {models.DEFAULT_DIR})",
-    )
-    common.add_argument(
-        "--log-level",
-        default=env("VOICE_LOG_LEVEL", "INFO"),
-        help="(VOICE_LOG_LEVEL, default INFO)",
-    )
-    # For commands that run the models.
-    engines = argparse.ArgumentParser(add_help=False)
-    engines.add_argument(
-        "--device",
-        choices=models.DEVICES,
-        default=env("VOICE_DEVICE", "auto"),
-        help="where models run; auto = the GPU if there is one, else the CPU "
-        "(VOICE_DEVICE, default auto)",
-    )
-    engines.add_argument(
-        "--asr-model",
-        choices=analysis.MODEL_SIZES,
-        default=env("VOICE_ASR_MODEL", "medium"),
-        help="CrisperWhisper size (VOICE_ASR_MODEL, default medium)",
-    )
-
-    root = argparse.ArgumentParser(
-        prog="voice_service",
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    commands = root.add_subparsers(
-        title="commands",
-        metavar="<command>",
-        required=True,
-    )
-
-    cmd = commands.add_parser(
-        "serve",
-        parents=[common, engines],
-        help="run the gRPC server",
-        description="Serve VoiceService over gRPC. Models load from the "
-        "models directory only; requests that need a model that isn't "
-        "installed fail with FAILED_PRECONDITION.",
-    )
-    cmd.set_defaults(run=serve)
-    cmd.add_argument(
-        "--address",
-        default=env("VOICE_ADDRESS", "[::]:50051"),
-        help="host:port to listen on (VOICE_ADDRESS, default [::]:50051)",
-    )
-    cmd.add_argument(
-        "--workers",
-        type=int,
-        default=int(env("VOICE_WORKERS", "4")),
-        help="request threads (VOICE_WORKERS, default 4)",
-    )
-    cmd.add_argument(
-        "--max-message-mb",
-        type=int,
-        default=int(env("VOICE_MAX_MESSAGE_MB", "64")),
-        help="largest request/response (VOICE_MAX_MESSAGE_MB, default 64)",
-    )
-    cmd.add_argument(
-        "--preload",
-        action=argparse.BooleanOptionalAction,
-        default=env("VOICE_PRELOAD", "0") == "1",
-        help="load all models before reporting healthy (VOICE_PRELOAD=1)",
-    )
-
-    cmd = commands.add_parser(
-        "runpod",
-        parents=[common, engines],
-        help="run as a RunPod serverless worker",
-        description="Take jobs from RunPod; see runpod_handler.py for their "
-        "input and output. Loads the installed models first. The RunPod "
-        "library's own options (--test_input, --rp_serve_api, …) are "
-        "passed on to it.",
-    )
-    cmd.set_defaults(run=runpod)
-
-    cmd = commands.add_parser(
-        "download",
-        parents=[common],
-        help="install the models into the models directory",
-        description="Download the models from Hugging Face into the models "
-        "directory. Models already installed are skipped, unless --force.",
-    )
-    cmd.set_defaults(run=download)
-    cmd.add_argument(
-        "--asr-model",
-        nargs="+",
-        choices=analysis.MODEL_SIZES,
-        default=[env("VOICE_ASR_MODEL", "medium")],
-        help="CrisperWhisper sizes to install "
-        "(default: VOICE_ASR_MODEL, or medium)",
-    )
-    cmd.add_argument(
-        "--force",
-        action="store_true",
-        help="download and install again even if already installed",
-    )
-
-    cmd = commands.add_parser(
-        "voices",
-        parents=[common],
-        help="list the voices `say` accepts, as JSON",
-    )
-    cmd.set_defaults(run=voices)
-
-    cmd = commands.add_parser(
-        "say",
-        parents=[common, engines],
-        help="synthesize text to a WAV file; prints its IPA",
-        description="Synthesize text in this process, without a server.",
-    )
-    cmd.set_defaults(run=say)
-    cmd.add_argument("text")
-    cmd.add_argument("-o", "--out", type=Path, required=True)
-    cmd.add_argument("-v", "--voice", default="", help="default af_heart")
-    cmd.add_argument("-s", "--speed", type=float, default=0.0)
-
-    cmd = commands.add_parser(
-        "analyze",
-        parents=[common, engines],
-        help="analyze an audio file; prints JSON",
-        description="Analyze a recording in this process, without a server.",
-    )
-    cmd.set_defaults(run=analyze)
-    cmd.add_argument("audio", type=Path)
-    cmd.add_argument("--language", default="", help="default en")
-    cmd.add_argument("--no-pronunciation", action="store_true")
-    cmd.add_argument(
-        "--pause",
-        type=float,
-        default=0.0,
-        help="min pause length in seconds (default 0.5)",
-    )
-    return root

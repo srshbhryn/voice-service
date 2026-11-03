@@ -19,6 +19,9 @@ en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_
 crisperwhisper[ct2,convert]>=2.0.3
 phonemizer-fork
 
+# The command line.
+click
+
 # gRPC server; grpcio-tools generates the stubs from proto/.
 grpcio>=1.66
 grpcio-tools>=1.66

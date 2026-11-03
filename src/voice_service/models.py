@@ -7,7 +7,6 @@ ModelMissing.
 """
 
 import logging
-import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,10 +55,6 @@ class ModelStore:
 
     def missing(self, specs: Iterable[ModelSpec]) -> list[ModelSpec]:
         return [spec for spec in specs if not self.has(spec)]
-
-
-def default_dir() -> Path:
-    return Path(os.environ.get("VOICE_MODELS_DIR", DEFAULT_DIR))
 
 
 def resolve_device(requested: str) -> str:
