@@ -22,7 +22,7 @@ import numpy as np
 
 from .audio import ANALYSIS_RATE as SR
 from .errors import InvalidInput
-from .models import ModelSpec, ModelStore
+from .models import ModelSpec, ModelStore, Pool
 
 if TYPE_CHECKING:
     from crisperwhisper import CrisperWhisperModel
@@ -198,6 +198,10 @@ class Fluency:
     pauses: list[Pause]
 
 
+# The espeak backends are shared by every analysis; use them with this held.
+espeak_lock = threading.Lock()
+
+
 @functools.cache
 def espeak(voice: str) -> "EspeakBackend":
     from phonemizer.backend import EspeakBackend
@@ -285,15 +289,16 @@ def dictionary_phones(
     """word → (IPA with stress marks, list of phones without stress)."""
     from phonemizer.separator import Separator
 
-    backend = espeak(voice)
-    shown = backend.phonemize(keys, strip=True)
-    # phonemizer requires distinct separators; "|" only matters for keys
-    # espeak splits ("e-mail").
-    spaced = backend.phonemize(
-        keys,
-        separator=Separator(phone=" ", word=" | ", syllable=""),
-        strip=True,
-    )
+    with espeak_lock:
+        backend = espeak(voice)
+        shown = backend.phonemize(keys, strip=True)
+        # phonemizer requires distinct separators; "|" only matters for keys
+        # espeak splits ("e-mail").
+        spaced = backend.phonemize(
+            keys,
+            separator=Separator(phone=" ", word=" | ", syllable=""),
+            strip=True,
+        )
     result = {}
     for key, ipa, phones in zip(keys, shown, spaced, strict=True):
         bare = [
@@ -411,7 +416,10 @@ def recurring(issues: list[Issue]) -> dict[str, list[str]]:
 class Analyzer:
     """Thread-safe front for the analysis models.
 
-    They load from `store` on `load`, or else on first use.
+    Keeps up to `asr_instances` copies of the speech-to-text model and
+    `phoneme_instances` of the phoneme recognizer, so that many analyses run
+    at once; an analysis uses one of each in turn. They load from `store` on
+    `load`, or else when needed.
     """
 
     def __init__(
@@ -419,6 +427,8 @@ class Analyzer:
         store: ModelStore,
         model_size: str = "medium",
         device: str = "cpu",
+        asr_instances: int = 1,
+        phoneme_instances: int = 1,
     ) -> None:
         if model_size not in MODEL_SIZES:
             raise ValueError(
@@ -428,17 +438,24 @@ class Analyzer:
         self.store = store
         self.model_size = model_size
         self.device = device
-        self._lock = threading.Lock()
-        self._whisper_model: CrisperWhisperModel | None = None
-        self._phoneme_model: PhonemeRecognizer | None = None
+        self._whisper = Pool(self._load_whisper, asr_instances)
+        self._phonemes = Pool(self._load_phonemes, phoneme_instances)
+
+    @property
+    def asr_instances(self) -> int:
+        return self._whisper.size
+
+    @property
+    def phoneme_instances(self) -> int:
+        return self._phonemes.size
 
     def models(self) -> list[ModelSpec]:
         return [whisper_model_spec(self.model_size), PHONEME_MODEL]
 
     def load(self) -> None:
-        with self._lock:
-            self._whisper()
-            self._phonemes()
+        self._whisper.load()
+        self._phonemes.load()
+        with espeak_lock:
             for language in LANGUAGES.values():
                 espeak(language.espeak)
 
@@ -456,8 +473,7 @@ class Analyzer:
             )
         if len(audio) < SR // 10:
             raise InvalidInput("audio is shorter than 0.1 s")
-        with self._lock:
-            return self._run(audio, language, pronunciation)
+        return self._run(audio, language, pronunciation)
 
     def _run(
         self,
@@ -473,11 +489,12 @@ class Analyzer:
         lang = LANGUAGES[language]
         duration = len(audio) / SR
         started = time.monotonic()
-        words, verbatim, intended = transcribe(
-            self._whisper(),
-            audio,
-            lang.whisper,
-        )
+        with self._whisper.take() as whisper:
+            words, verbatim, intended = transcribe(
+                whisper,
+                audio,
+                lang.whisper,
+            )
         log.info(
             "transcribed %.1fs of audio in %.1fs",
             duration,
@@ -489,7 +506,9 @@ class Analyzer:
             started = time.monotonic()
             issues = []
             if words:
-                assign_phones(words, recognize_phones(self._phonemes(), audio))
+                with self._phonemes.take() as recognizer:
+                    phones = recognize_phones(recognizer, audio)
+                assign_phones(words, phones)
                 issues = find_issues(words, lang)
             log.info(
                 "checked pronunciation in %.1fs",
@@ -505,27 +524,21 @@ class Analyzer:
             issues,
         )
 
-    # Loaders: call with the lock held.
+    def _load_whisper(self) -> "CrisperWhisperModel":
+        path = self.store.require(whisper_model_spec(self.model_size))
+        from crisperwhisper import CrisperWhisperModel
 
-    def _whisper(self) -> "CrisperWhisperModel":
-        if self._whisper_model is None:
-            path = self.store.require(whisper_model_spec(self.model_size))
-            from crisperwhisper import CrisperWhisperModel
+        return CrisperWhisperModel(
+            str(path),
+            backend="ct2",
+            device=self.device,
+            compute_type=COMPUTE_TYPES[self.device],
+        )
 
-            self._whisper_model = CrisperWhisperModel(
-                str(path),
-                backend="ct2",
-                device=self.device,
-                compute_type=COMPUTE_TYPES[self.device],
-            )
-        return self._whisper_model
+    def _load_phonemes(self) -> "PhonemeRecognizer":
+        path = self.store.require(PHONEME_MODEL)
+        from transformers import AutoModelForCTC, AutoProcessor
 
-    def _phonemes(self) -> "PhonemeRecognizer":
-        if self._phoneme_model is None:
-            path = self.store.require(PHONEME_MODEL)
-            from transformers import AutoModelForCTC, AutoProcessor
-
-            processor = AutoProcessor.from_pretrained(path)
-            model = AutoModelForCTC.from_pretrained(path)
-            self._phoneme_model = processor, model.to(self.device).eval()
-        return self._phoneme_model
+        processor = AutoProcessor.from_pretrained(path)
+        model = AutoModelForCTC.from_pretrained(path)
+        return processor, model.to(self.device).eval()

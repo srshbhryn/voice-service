@@ -135,8 +135,26 @@ torch (`requirements.txt` installs the CPU build):
 | `--address` (`serve`) | `VOICE_ADDRESS` | `[::]:50051` |
 | `--workers` (`serve`) | `VOICE_WORKERS` | `4` |
 | `--max-message-mb` (`serve`) | `VOICE_MAX_MESSAGE_MB` | `64` |
+| `--tts-instances` (`serve`) | `VOICE_TTS_INSTANCES` | `1` |
+| `--asr-instances` (`serve`) | `VOICE_ASR_INSTANCES` | `1` |
+| `--phoneme-instances` (`serve`) | `VOICE_PHONEME_INSTANCES` | `1` |
 
 With Docker, pass them as env vars: `docker run -e VOICE_ASR_MODEL=small …`.
+
+#### Instances
+
+Each model instance serves one request at a time; a request that needs a
+model whose instances are all busy waits for one. To run more requests at once,
+keep more instances of a model: text-to-speech for `Synthesize`, and
+speech-to-text and the phoneme recognizer for `Analyze` (it uses one of each,
+in turn). The server loads them all at startup. Each instance takes the
+model's memory again, in RAM or on the GPU, and on the CPU the instances share
+its cores. Keep `--workers` above the instances in all, so requests waiting for
+a model leave threads for the rest:
+
+```bash
+VOICE_TTS_INSTANCES=2 VOICE_ASR_INSTANCES=2 VOICE_WORKERS=8 make run
+```
 
 ### Without a server
 

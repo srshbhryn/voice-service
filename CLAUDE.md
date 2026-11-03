@@ -40,8 +40,12 @@ string, 0) mean "use the default", as documented in the proto.
 
 All local, and cached for the life of the process. `serve` and `runpod` load
 them at startup, before reporting healthy or taking jobs; `say` and `analyze`
-load only what they use, on first use. Each engine is guarded by a lock, since
-the models aren't known to be thread-safe. They run on the GPU or CPU
+load only what they use, on first use. The models aren't known to be
+thread-safe, so each instance serves one request at a time: an engine keeps a
+`models.Pool` per model, sized by `serve`'s `--tts-instances`,
+`--asr-instances` and `--phoneme-instances` (1 each by default), and a request
+waits for a free instance. espeak's backends are shared, behind
+`analysis.espeak_lock`. They run on the GPU or CPU
 (`--device auto|cpu|cuda`; `auto` uses the GPU when torch sees one).
 
 - Text-to-speech: Kokoro-82M (English voices, US and UK).
@@ -129,7 +133,9 @@ var / default): `--models-dir` `VOICE_MODELS_DIR` `~/.cache/voice-service`;
 `--device` `VOICE_DEVICE` auto; `--asr-model` `VOICE_ASR_MODEL` medium;
 `--log-level` `VOICE_LOG_LEVEL` INFO; for `serve` also `--address`
 `VOICE_ADDRESS` `[::]:50051`; `--workers` `VOICE_WORKERS` 4;
-`--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64.
+`--max-message-mb` `VOICE_MAX_MESSAGE_MB` 64; `--tts-instances`
+`VOICE_TTS_INSTANCES`, `--asr-instances` `VOICE_ASR_INSTANCES`,
+`--phoneme-instances` `VOICE_PHONEME_INSTANCES`, 1 each.
 
 Client, against a running server (`VOICE_SERVER`, default `localhost:50051`):
 
@@ -214,7 +220,8 @@ a healthcheck based on the gRPC health service.
   docstrings by hand.
 - Log with `logging`, never `print`, in server code.
 - Tests must not download models: fake engines by overriding `_generate` /
-  `_run`, as `tests/fakes.py` does, and fake `download.fetch`.
+  `_run`, as `tests/fakes.py` does, and fake `download.fetch`. Engines take an
+  instance from their pools inside those methods, so fakes never load one.
 - Don't commit generated code (`src/voice/`) or model files.
 - Small, meaningful commits: each does one thing, can be described by a
   short imperative subject line, and leaves the project working (tests and

@@ -115,17 +115,39 @@ engines = options(
 )
 
 
-def service(models_dir: Path, device: str, asr_model: str) -> VoiceService:
-    """The service, for commands that run models."""
+def service(
+    models_dir: Path,
+    device: str,
+    asr_model: str,
+    **instances: int,
+) -> VoiceService:
+    """The service, for commands that run models.
+
+    `instances`: VoiceService.create's `*_instances`.
+    """
     offline()
-    return VoiceService.create(models_dir, device, asr_model)
+    return VoiceService.create(models_dir, device, asr_model, **instances)
+
+
+def instances(flags: str, envvar: str, model: str) -> Decorator:
+    """How many copies of a model `serve` keeps."""
+    return setting(
+        flags,
+        envvar,
+        type=click.IntRange(min=1),
+        default=1,
+        help=f"copies of the {model} to keep loaded, each serving one "
+        "request at a time; each takes the model's memory again",
+    )
 
 
 @root.command(
     short_help="run the gRPC server",
     help="Serve VoiceService over gRPC. Loads the models from the models "
     "directory, and only then reports healthy; requests that need a model "
-    "that isn't installed fail with FAILED_PRECONDITION.",
+    "that isn't installed fail with FAILED_PRECONDITION. Requests that need "
+    "a model whose copies are all busy wait for one; keep --workers above "
+    "the copies in all, so that waiting requests leave threads for the rest.",
 )
 @common
 @engines
@@ -142,6 +164,13 @@ def service(models_dir: Path, device: str, asr_model: str) -> VoiceService:
     default=64,
     help="largest request/response",
 )
+@instances("--tts-instances", "VOICE_TTS_INSTANCES", "text-to-speech model")
+@instances("--asr-instances", "VOICE_ASR_INSTANCES", "speech-to-text model")
+@instances(
+    "--phoneme-instances",
+    "VOICE_PHONEME_INSTANCES",
+    "phoneme recognizer",
+)
 def serve(
     models_dir: Path,
     device: str,
@@ -149,12 +178,22 @@ def serve(
     address: str,
     workers: int,
     max_message_mb: int,
+    tts_instances: int,
+    asr_instances: int,
+    phoneme_instances: int,
 ) -> None:
     # Imported here so other commands work before `make proto`.
     from .grpc_server import serve
 
     serve(
-        service(models_dir, device, asr_model),
+        service(
+            models_dir,
+            device,
+            asr_model,
+            tts_instances=tts_instances,
+            asr_instances=asr_instances,
+            phoneme_instances=phoneme_instances,
+        ),
         address,
         workers,
         max_message_mb,

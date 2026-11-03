@@ -10,7 +10,7 @@ from voice_service import cli, download, tts
 
 @pytest.fixture
 def service(monkeypatch):
-    monkeypatch.setattr(cli, "service", lambda *args: fake_service())
+    monkeypatch.setattr(cli, "service", lambda *args, **kw: fake_service())
 
 
 def run(*args):
@@ -142,3 +142,32 @@ def test_serve_settings_from_the_environment(service, monkeypatch):
     monkeypatch.setenv("VOICE_LOG_LEVEL", "warning")
     run("serve")
     assert calls == [("localhost:1234", 2, 8)]
+
+
+def test_serve_instances_from_the_environment(monkeypatch, capsys):
+    created = []
+    monkeypatch.setattr(
+        cli,
+        "service",
+        lambda *args, **instances: created.append(instances),
+    )
+    monkeypatch.setattr("voice_service.grpc_server.serve", lambda *args: None)
+    run("serve")
+    assert created == [
+        {"tts_instances": 1, "asr_instances": 1, "phoneme_instances": 1},
+    ]
+
+    monkeypatch.setenv("VOICE_TTS_INSTANCES", "3")
+    monkeypatch.setenv("VOICE_ASR_INSTANCES", "2")
+    run("serve", "--phoneme-instances", "4")
+    assert created[-1] == {
+        "tts_instances": 3,
+        "asr_instances": 2,
+        "phoneme_instances": 4,
+    }
+
+    monkeypatch.setenv("VOICE_ASR_INSTANCES", "0")
+    with pytest.raises(SystemExit) as e:
+        cli.main(["serve"])
+    assert e.value.code == 2
+    assert "VOICE_ASR_INSTANCES" in capsys.readouterr().err

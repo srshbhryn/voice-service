@@ -6,10 +6,14 @@ itself never downloads anything: using a model that isn't installed raises
 ModelMissing.
 """
 
+import contextlib
 import logging
-from collections.abc import Callable, Iterable
+import queue
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Generic, TypeVar
 
 from .errors import ModelMissing, SetupError
 
@@ -17,6 +21,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_DIR = Path.home() / ".cache" / "voice-service"
 DEVICES = ("auto", "cpu", "cuda")
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -55,6 +61,56 @@ class ModelStore:
 
     def missing(self, specs: Iterable[ModelSpec]) -> list[ModelSpec]:
         return [spec for spec in specs if not self.has(spec)]
+
+
+class Pool(Generic[T]):
+    """Up to `size` instances of a model, each used by one caller at a time.
+
+    The models aren't known to be thread-safe, so an instance is never shared;
+    separate instances run in parallel. Instances are created on `load`, or
+    else when every existing one is busy, and kept for the life of the
+    process. Each is a full copy of the model, in memory or on the GPU.
+    """
+
+    def __init__(self, create: Callable[[], T], size: int = 1) -> None:
+        if size < 1:
+            raise ValueError(f"a pool needs at least one instance, not {size}")
+        self.size = size
+        self._create = create
+        self._idle: queue.SimpleQueue[T] = queue.SimpleQueue()
+        self._created = 0
+        self._lock = threading.Lock()
+
+    def load(self) -> None:
+        """Create the instances not created yet."""
+        while (instance := self._new()) is not None:
+            self._idle.put(instance)
+
+    @contextlib.contextmanager
+    def take(self) -> Iterator[T]:
+        """An instance to use, waiting for one if all `size` are busy."""
+        try:
+            instance = self._idle.get_nowait()
+        except queue.Empty:
+            new = self._new()
+            instance = self._idle.get() if new is None else new
+        try:
+            yield instance
+        finally:
+            self._idle.put(instance)
+
+    def _new(self) -> T | None:
+        """A new instance; None if there are `size` already."""
+        with self._lock:
+            if self._created == self.size:
+                return None
+            self._created += 1
+        try:
+            return self._create()
+        except BaseException:
+            with self._lock:
+                self._created -= 1
+            raise
 
 
 def resolve_device(requested: str) -> str:

@@ -1,6 +1,7 @@
 """The models directory and the downloader, with Hugging Face faked out."""
 
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import pytest
 
 from voice_service import download
 from voice_service.errors import ModelMissing, SetupError
-from voice_service.models import ModelSpec, ModelStore, resolve_device
+from voice_service.models import ModelSpec, ModelStore, Pool, resolve_device
 
 PLAIN = ModelSpec(
     name="plain",
@@ -123,3 +124,74 @@ def test_cuda_device_requires_a_gpu(gpu):
         resolve_device("cuda")
     with pytest.raises(ValueError, match="unknown device"):
         resolve_device("tpu")
+
+
+def counter():
+    """A model factory: each instance is the next number."""
+    created = []
+
+    def create():
+        created.append(len(created))
+        return created[-1]
+
+    return create, created
+
+
+def test_pool_creates_instances_only_when_all_are_busy():
+    create, created = counter()
+    pool = Pool(create, size=2)
+    assert created == []
+    with pool.take() as a:
+        pass
+    with pool.take() as b:
+        assert a == b == 0
+        with pool.take() as c:
+            assert c == 1
+    assert created == [0, 1]
+
+
+def test_pool_load_creates_them_all():
+    create, created = counter()
+    pool = Pool(create, size=3)
+    with pool.take():
+        pool.load()
+    assert created == [0, 1, 2]
+    pool.load()
+    assert created == [0, 1, 2]
+
+
+def test_pool_waits_for_a_free_instance():
+    create, created = counter()
+    pool = Pool(create, size=1)
+    got = []
+    with pool.take():
+        waiter = threading.Thread(
+            target=lambda: got.append(pool.take().__enter__()),
+        )
+        waiter.start()
+        waiter.join(timeout=0.2)
+        assert waiter.is_alive() and got == []
+    waiter.join(timeout=5)
+    assert got == [0]
+    assert created == [0]
+
+
+def test_pool_retries_an_instance_that_failed_to_load():
+    attempts = []
+
+    def create():
+        attempts.append(None)
+        if len(attempts) == 1:
+            raise ModelMissing("not installed")
+        return "model"
+
+    pool = Pool(create, size=1)
+    with pytest.raises(ModelMissing):
+        pool.load()
+    with pool.take() as model:
+        assert model == "model"
+
+
+def test_pool_needs_an_instance():
+    with pytest.raises(ValueError, match="at least one"):
+        Pool(lambda: None, size=0)

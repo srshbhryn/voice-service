@@ -96,13 +96,26 @@ class VoiceService:
         models_dir: Path,
         device: str = "auto",
         asr_model: str = "medium",
+        tts_instances: int = 1,
+        asr_instances: int = 1,
+        phoneme_instances: int = 1,
     ) -> "VoiceService":
-        """The service with the real engines; nothing is loaded yet."""
+        """The service with the real engines; nothing is loaded yet.
+
+        `*_instances`: how many copies of each model to keep, i.e. how many
+        requests may use it at once.
+        """
         store = models.ModelStore(models_dir)
         device = models.resolve_device(device)
         return cls(
-            tts.Synthesizer(store, device),
-            analysis.Analyzer(store, asr_model, device),
+            tts.Synthesizer(store, device, tts_instances),
+            analysis.Analyzer(
+                store,
+                asr_model,
+                device,
+                asr_instances,
+                phoneme_instances,
+            ),
         )
 
     def check_models(self) -> bool:
@@ -125,9 +138,13 @@ class VoiceService:
         Servers do this at startup; one-off commands load only what they use.
         """
         log.info(
-            "loading models (speech-to-text: CrisperWhisper %s, on %s)…",
-            self.analyzer.model_size,
+            "loading models on %s: text-to-speech ×%d, speech-to-text "
+            "(CrisperWhisper %s) ×%d, phoneme recognizer ×%d…",
             self.analyzer.device,
+            self.synthesizer.instances,
+            self.analyzer.model_size,
+            self.analyzer.asr_instances,
+            self.analyzer.phoneme_instances,
         )
         for engine in (self.synthesizer, self.analyzer):
             try:
