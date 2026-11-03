@@ -17,6 +17,7 @@ from typing import Any
 import click
 
 from . import analysis, models, tts
+from .analysis import phonemes, whisper
 from .errors import InvalidInput, SetupError
 from .service import VoiceService
 
@@ -328,8 +329,8 @@ def download(
 
     specs = [
         tts.MODEL,
-        *(analysis.whisper_model_spec(size) for size in asr_model),
-        analysis.PHONEME_MODEL,
+        *(whisper.model_spec(size) for size in asr_model),
+        phonemes.MODEL,
     ]
     download(models.ModelStore(models_dir), specs, force)
 

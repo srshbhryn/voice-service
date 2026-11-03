@@ -45,7 +45,7 @@ thread-safe, so each instance serves one request at a time: an engine keeps a
 `models.Pool` per model, sized by `serve`'s `--tts-instances`,
 `--asr-instances` and `--phoneme-instances` (1 each by default), and a request
 waits for a free instance. espeak's backends are shared, behind
-`analysis.espeak_lock`. They run on the GPU or CPU
+`analysis.dictionary.espeak_lock`. They run on the GPU or CPU
 (`--device auto|cpu|cuda`; `auto` uses the GPU when torch sees one).
 
 - Text-to-speech: Kokoro-82M (English voices, US and UK).
@@ -81,7 +81,15 @@ src/voice_service/
   models.py     # model specs, the models directory, device choice
   download.py   # installs models into the models directory
   tts.py        # Kokoro synthesis, voice list
-  analysis.py   # transcription, fluency, pronunciation; per-language settings
+  analysis/     # the analysis engine, one file per step:
+    analyzer.py       # Analyzer: runs the steps; Analysis, its result
+    whisper.py        # speech-to-text (CrisperWhisper)
+    phonemes.py       # heard phones (wav2vec2), assigned to words
+    dictionary.py     # dictionary pronunciations (espeak-ng)
+    pronunciation.py  # heard vs. dictionary phones; recurring differences
+    fluency.py        # speech rate, fillers, repeats, pauses
+    languages.py      # per-language settings
+    words.py          # a transcribed word
   audio.py      # decode uploaded files, encode WAV
   errors.py     # InvalidInput, ModelMissing: bad requests and setups vs.
                 # server failures
@@ -186,9 +194,10 @@ a healthcheck based on the gRPC health service.
 
 ## Extending
 
-- **New analysis language**: add an entry to `analysis.LANGUAGES` (Whisper
-  code, espeak voice, fillers, function words). Check the phoneme diff on
-  real recordings; `LOOSE` and `SPLIT` were tuned for English.
+- **New analysis language**: add an entry to `analysis.LANGUAGES` in
+  `analysis/languages.py` (Whisper code, espeak voice, fillers, function
+  words). Check the phoneme diff on real recordings; `LOOSE` and `SPLIT`
+  (`analysis/pronunciation.py`) were tuned for English.
 - **New TTS voice or language**: add it to `tts.VOICES`. Kokoro's non-English
   pipelines need extra packages; add them to `requirements.txt`.
 - **New operation**: proto first, then `make proto`, then the engine (plain

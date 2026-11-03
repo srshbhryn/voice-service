@@ -201,14 +201,18 @@ def report(result: analysis.Analysis, pause_min: float) -> Report:
                     word=i.word.key,
                     start_seconds=i.word.start,
                     expected_ipa=i.expected_ipa,
-                    heard="".join(analysis.split_phones(i.word.heard)),
+                    heard="".join(
+                        analysis.pronunciation.split_phones(i.word.heard),
+                    ),
                     differences=i.ops,
                 )
                 for i in result.issues
             ],
             recurring=[
                 RecurringDifference(difference=op, words=words)
-                for op, words in analysis.recurring(result.issues).items()
+                for op, words in analysis.pronunciation.recurring(
+                    result.issues,
+                ).items()
             ],
         )
     return Report(
@@ -228,6 +232,6 @@ def report(result: analysis.Analysis, pause_min: float) -> Report:
             )
             for w in result.words
         ],
-        fluency=analysis.fluency(result, pause_min),
+        fluency=analysis.fluency.measure(result, pause_min),
         pronunciation=pronunciation,
     )

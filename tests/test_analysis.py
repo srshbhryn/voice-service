@@ -2,25 +2,35 @@ import numpy as np
 import pytest
 
 from voice_service import analysis
-from voice_service.analysis import Analysis, Issue, Word
+from voice_service.analysis import (
+    Analysis,
+    Issue,
+    Word,
+    fluency,
+    pronunciation,
+)
 from voice_service.models import ModelStore
 
 
 def test_diff_substitution_drop_and_add():
-    assert analysis.diff(["θ", "ɪ", "ŋ", "k"], ["t", "ɪ", "ŋ", "k"]) == ["θ→t"]
-    assert analysis.diff(["h", "æ", "n", "d"], ["h", "æ", "n"]) == ["−d"]
-    assert analysis.diff(
+    assert pronunciation.diff(["θ", "ɪ", "ŋ", "k"], ["t", "ɪ", "ŋ", "k"]) == [
+        "θ→t",
+    ]
+    assert pronunciation.diff(["h", "æ", "n", "d"], ["h", "æ", "n"]) == ["−d"]
+    assert pronunciation.diff(
         ["s", "t", "ʌ", "d", "i"],
         ["ə", "s", "t", "ʌ", "d", "i"],
     ) == ["+ə"]
 
 
 def test_diff_ignores_loose_pairs_and_length():
-    assert analysis.diff(["w", "ɔː", "ɾ", "ɚ"], ["w", "ɑ", "t", "ɜː"]) == []
+    assert (
+        pronunciation.diff(["w", "ɔː", "ɾ", "ɚ"], ["w", "ɑ", "t", "ɜː"]) == []
+    )
 
 
 def test_split_phones():
-    assert analysis.split_phones(["k", "ɑːɹ"]) == ["k", "ɑː", "ɹ"]
+    assert pronunciation.split_phones(["k", "ɑːɹ"]) == ["k", "ɑː", "ɹ"]
 
 
 def make_analysis(words: list[Word]) -> Analysis:
@@ -36,7 +46,7 @@ def test_fluency():
         Word("th-", 1.0, 1.1),
         Word("thing", 2.1, 2.5),
     ]
-    stats = analysis.fluency(make_analysis(words), pause_min=0.5)
+    stats = fluency.measure(make_analysis(words), pause_min=0.5)
     assert stats.word_count == 5
     assert stats.fillers == {"um": 1}
     assert stats.repeats == 1
@@ -50,7 +60,7 @@ def test_fluency():
 
 
 def test_fluency_of_silence():
-    stats = analysis.fluency(make_analysis([]), pause_min=0.5)
+    stats = fluency.measure(make_analysis([]), pause_min=0.5)
     assert (stats.word_count, stats.words_per_minute, stats.pauses) == (
         0,
         0,
@@ -69,7 +79,7 @@ def test_recurring_needs_two_words():
         Issue(three, "", ["θ→t", "−ɹ"]),
         Issue(very, "", ["v→w"]),
     ]
-    assert analysis.recurring(issues) == {"θ→t": ["think", "three"]}
+    assert pronunciation.recurring(issues) == {"θ→t": ["think", "three"]}
 
 
 def test_analyzer_rejects_bad_input(tmp_path):
