@@ -202,7 +202,9 @@ from it, with `python -m voice_service runpod` as the container start
 command:
 
 - `voice-service:gpu-baked`: models inside the image, so workers start
-  without downloading anything.
+  without downloading anything. Keep that image in a private registry: it
+  redistributes the model weights, and CrisperWhisper's license limits that
+  (see [Licenses](#licenses)).
 - `voice-service:gpu` with a network volume: set
   `VOICE_MODELS_DIR=/runpod-volume/models` and install the models into it
   once, e.g. from a pod with the volume attached
@@ -309,3 +311,20 @@ make docker-test   # tests, in Docker
 
 The models are faked in tests, so nothing is downloaded. Contributor notes
 (layout, conventions, evolving the API) are in [CLAUDE.md](CLAUDE.md).
+
+## Licenses
+
+The code in this repository is under the [MIT License](LICENSE). The models
+and some libraries it runs have licenses of their own, which apply when you
+download or deploy them:
+
+| Component | Used for | License |
+|---|---|---|
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | text-to-speech | Apache-2.0 |
+| [CrisperWhisper 2.0](https://huggingface.co/nyralabs/CrisperWhisper2.0_medium) | speech-to-text | Nyra Health non-commercial research license |
+| [wav2vec2-lv-60-espeak-cv-ft](https://huggingface.co/facebook/wav2vec2-lv-60-espeak-cv-ft) | heard phones | Apache-2.0 |
+| espeak-ng, `phonemizer-fork` | dictionary pronunciations | GPL-3.0 |
+
+CrisperWhisper's weights are for non-commercial research only: commercial
+use of `Analyze` needs a license from Nyra Health or another speech-to-text
+model. Read each model card's terms before deploying.
