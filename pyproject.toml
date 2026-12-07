@@ -6,7 +6,8 @@
 # from a checkout:  python -m build   or   pip install .
 
 [build-system]
-requires = ["setuptools>=69", "grpcio-tools>=1.66"]
+# setuptools 77 for the SPDX `license` expression below.
+requires = ["setuptools>=77", "grpcio-tools>=1.66"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -16,6 +17,8 @@ description = "Python client for voice-service: text-to-speech and analysis of r
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Sorush Bahariyan" }]
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
