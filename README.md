@@ -160,6 +160,14 @@ a model leave threads for the rest:
 VOICE_TTS_INSTANCES=2 VOICE_ASR_INSTANCES=2 VOICE_WORKERS=8 make run
 ```
 
+A request waiting for a model still holds a worker thread. With the defaults
+(4 workers, one speech-to-text instance), 4 `Analyze` calls arriving together
+take the whole pool: one runs, three wait, and health checks and `ListVoices`
+queue behind them, so a long analysis can make the Docker healthcheck time
+out. Raise `--workers` above the slow requests you expect in flight at once.
+The server doesn't yet cap concurrent calls (`maximum_concurrent_rpcs`), so
+excess calls queue rather than fail fast with `RESOURCE_EXHAUSTED`.
+
 ### Without a server
 
 Each operation also runs in process, from the command line, with the same
