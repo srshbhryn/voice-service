@@ -28,6 +28,11 @@ classifiers = [
 # stubs (setup.py); grpcio-health-checking is listed there too.
 dynamic = ["dependencies"]
 
+[project.urls]
+Homepage = "https://github.com/srshbhryn/voice-service"
+Source = "https://github.com/srshbhryn/voice-service"
+Issues = "https://github.com/srshbhryn/voice-service/issues"
+
 [tool.setuptools]
 package-dir = { "" = "src" }
 packages = ["voice_client", "voice", "voice.v1"]

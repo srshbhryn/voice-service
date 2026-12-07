@@ -222,7 +222,7 @@ From a checkout of this repository, or straight from git:
 
 ```bash
 pip install /path/to/voice-service
-pip install "voice-client @ git+<repo-url>"
+pip install "voice-client @ git+https://github.com/srshbhryn/voice-service.git"
 ```
 
 The package contains only the client: `voice_client` and the `voice.v1` gRPC
